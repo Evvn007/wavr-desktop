@@ -1,4 +1,4 @@
-﻿import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { AudioLines, ChevronRight, Gauge, Layers, Link2, Palette, PenTool, Quote, ShieldCheck } from 'lucide-react';
 import { config } from '@/config';
 import { PageHeader } from '@/components/PageHeader';
@@ -14,6 +14,7 @@ import {
 import { useExtension } from '@/extension/useExtension';
 import { queryClient } from '@/lib/queryClient';
 import { useLyricsSettings } from '@/lyrics/settings';
+import { LyricsAndLightingCard } from '@/shell/LyricsAndLightingCard';
 import { AppleMusicToggles, CanvasToggle, LyricSourcesAccess, Toggle } from './IntegrationSettings';
 import { settingsUi } from './settingsStyles';
 import {
@@ -458,6 +459,8 @@ export default function AppearanceSettingsPage() {
             onChange={setPreferSyllables}
           />
         </section>
+
+        <LyricsAndLightingCard />
       </div>
       {lyrics && (
         <Suspense fallback={null}>
