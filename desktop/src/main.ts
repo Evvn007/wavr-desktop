@@ -359,7 +359,7 @@ function serveBridge(): void {
       const oauthState = discordOAuth.state();
       if (track && oauthState.connected && oauthState.gateway !== 'error') {
         const oauthTook = await discordOAuth.setPresence(track, options).catch(() => false);
-        if (oauthTook) {
+        if (oauthTook && oauthState.gateway === 'ready') {
           gatewayCard = true;
           lastDiscordPresence = { route: 'gateway', track: `${track.title} — ${track.artist}`, at: new Date().toISOString() };
           if (discordRpc.connected) void discordRpc.setActivity(null).catch(() => false);
