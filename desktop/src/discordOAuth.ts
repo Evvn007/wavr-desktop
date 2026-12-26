@@ -230,7 +230,14 @@ class OAuthGateway {
       case OP.HELLO: {
         const interval = (payload.d as { heartbeat_interval?: number })?.heartbeat_interval ?? 41_250;
         void this.identifyOrResume();
+        this.heartbeatAcked = true;
         const beat = () => {
+          if (!this.heartbeatAcked) {
+            console.warn('wavr: Discord OAuth heartbeat ACK missed; reconnecting');
+            this.socket?.close(4000, 'heartbeat timeout');
+            return;
+          }
+          this.heartbeatAcked = false;
           this.send(OP.HEARTBEAT, this.sequence || null);
           this.heartbeatTimer = setTimeout(beat, interval);
         };
@@ -238,6 +245,9 @@ class OAuthGateway {
         this.heartbeatTimer = setTimeout(beat, interval * Math.random());
         break;
       }
+      case 11: // HEARTBEAT_ACK
+        this.heartbeatAcked = true;
+        break;
       case OP.DISPATCH:
         if (payload.t === 'READY') {
           const ready = payload.d as {
@@ -268,6 +278,15 @@ class OAuthGateway {
     }
   }
 
+  private heartbeatAcked = true;
+
+  private dedupeKey(presence: Presence): string {
+    return JSON.stringify(presence)
+      .replace(/"created_at":\d+/g, '"created_at":0')
+      .replace(/"since":\d+/g, '"since":0')
+      .replace(/"(start|end)":\d+/g, '"$1":0');
+  }
+
   private sessionReady(): void {
     this.ready = true;
     this.backoff = 1_000;
@@ -279,16 +298,23 @@ class OAuthGateway {
 
   /** Op-3 sends throttled to one per 5 s, latest wins (Metrolist). */
   private deliver(presence: Presence, force = false): void {
-    const json = JSON.stringify(presence);
-    if (this.delivered === json) return;
+    const key = this.dedupeKey(presence);
+    if (this.delivered === key) return;
+    if (force) {
+      clearTimeout(this.throttleTimer);
+      this.throttleTimer = undefined;
+    }
     const wait = force ? 0 : SEND_THROTTLE_MS - (Date.now() - this.lastSentAt);
     if (wait > 0) {
       clearTimeout(this.throttleTimer);
-      this.throttleTimer = setTimeout(() => this.deliver(presence, true), wait);
+      this.throttleTimer = setTimeout(() => {
+        this.throttleTimer = undefined;
+        if (this.lastPresence) this.deliver(this.lastPresence, true);
+      }, wait);
       return;
     }
     if (this.send(OP.PRESENCE_UPDATE, presence)) {
-      this.delivered = json;
+      this.delivered = key;
       this.lastSentAt = Date.now();
       const act = presence.activities[0] as { name?: string; details?: string; state?: string } | undefined;
       console.info('wavr: Discord OAuth presence sent', act ? `${act.details ?? act.name} — ${act.state ?? ''}` : 'cleared');
@@ -302,9 +328,11 @@ class OAuthGateway {
   }
 
   clearActivity(): void {
+    clearTimeout(this.throttleTimer);
+    this.throttleTimer = undefined;
     const presence: Presence = { activities: [], afk: true, since: 0, status: 'online' };
     this.lastPresence = presence;
-    if (this.ready) this.deliver(presence, true);
+    if (this.ready) this.deliver(presence, false);
   }
 
   close(): void {
