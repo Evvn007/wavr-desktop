@@ -254,6 +254,10 @@ contextBridge.exposeInMainWorld('wavrDesktop', {
       return () => ipcRenderer.removeListener('wavr-exclusive:state', handler);
     },
   },
+  lyricsDisplay: {
+    setKeepAwake: (on: boolean) => ipcRenderer.send('wavr-display:keep-awake', Boolean(on)),
+    setShowInDock: (on: boolean) => ipcRenderer.send('wavr-display:show-in-dock', Boolean(on)),
+  },
 });
 
 window.addEventListener('message', (event: MessageEvent) => {

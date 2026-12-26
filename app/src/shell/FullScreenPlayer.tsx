@@ -1,4 +1,4 @@
-import { ChevronDown, Maximize, Minimize } from 'lucide-react';
+import { ChevronDown, Maximize, Minimize, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useLocation } from 'react-router';
 import {
@@ -24,14 +24,18 @@ import { useTrackMotionState } from '@/data/apple/motionArt';
 import { useCanvasState } from '@/data/spotify/canvas';
 import { useArtworkMode } from '@/data/artworkMode';
 import { highestArtwork, sizedArtwork } from '@/lib/artwork';
+import { DEFAULT_GLOW_PALETTE, loadGlowPalette, type GlowPalette } from '@/lib/artworkGlowPalette';
+import { useLyricsVisualSettings } from '@/lyrics/visualSettings';
 import { useDownloads } from '@/playback/downloadedStore';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 import { desktop } from '@/desktop';
 import { useHasVideo } from '@/state/video';
 import { useLyrics } from '@/lyrics/useLyrics';
+import { AmbientEdgeLight } from './AmbientEdgeLight';
 import { Credits, PageLink, pageLink } from './Lcd';
 import { LyricsPanel, preloadLyricFont } from './LyricsPanel';
+import { LyricsStudioPopover } from './LyricsStudioPopover';
 import { MeshBackdrop } from './MeshBackdrop';
 import { MixingLabel } from './MixingLabel';
 import { albumPageFor } from './nowPlayingLinks';
@@ -381,6 +385,46 @@ export function FullScreenPlayer() {
   const panel = useUi((s) => s.fullScreenPanel);
   const setPanel = useUi((s) => s.setFullScreenPanel);
   const volumeRevealToken = useUi((s) => s.volumeRevealToken);
+  const stageLayout = useLyricsVisualSettings((s) => s.stageLayout);
+  const albumArtSize = useLyricsVisualSettings((s) => s.albumArtSize);
+  const albumArtGlow = useLyricsVisualSettings((s) => s.albumArtGlow);
+  const keepScreenAwake = useLyricsVisualSettings((s) => s.keepScreenAwake);
+  const showInDock = useLyricsVisualSettings((s) => s.showInDock);
+  const lockScreenPlayer = useLyricsVisualSettings((s) => s.lockScreenPlayer);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [beatSeed, setBeatSeed] = useState(0);
+  const [glowPalette, setGlowPalette] = useState<GlowPalette>(DEFAULT_GLOW_PALETTE);
+  const [clockText, setClockText] = useState(() =>
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  );
+
+  useEffect(() => {
+    let alive = true;
+    void loadGlowPalette(nowPlaying?.artworkUrl).then((p) => {
+      if (alive) setGlowPalette(p);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [nowPlaying?.artworkUrl]);
+
+  useEffect(() => {
+    desktop?.lyricsDisplay?.setKeepAwake(keepScreenAwake && playing);
+    return () => desktop?.lyricsDisplay?.setKeepAwake(false);
+  }, [keepScreenAwake, playing]);
+
+  useEffect(() => {
+    desktop?.lyricsDisplay?.setShowInDock(showInDock);
+  }, [showInDock]);
+
+  useEffect(() => {
+    if (!lockScreenPlayer) return;
+    const update = () => setClockText(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    update();
+    const id = setInterval(update, 15_000);
+    return () => clearInterval(id);
+  }, [lockScreenPlayer]);
+
   // Lyrics tab width: drag its left edge to make it bigger (video drawer too).
   const [lyricsW, setLyricsW] = useState(() => {
     const saved = Number(localStorage.getItem('wavr:lyrics-width'));
@@ -886,6 +930,47 @@ export function FullScreenPlayer() {
         paused={isClosing}
         variant={fullScreenTheme}
       />
+      {/* Enlarged luminous album art backdrop when lyrics float full-screen over the cover */}
+      {showLyrics && stageLayout === 'overlay' && !video && nowPlaying.artworkUrl && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[0] flex items-center justify-center overflow-hidden"
+        >
+          <img
+            src={highestArtwork(nowPlaying.artworkUrl)}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 h-full w-full scale-110 object-cover opacity-38 blur-[46px] saturate-150 transition-all duration-700"
+          />
+          <div
+            className="relative aspect-square rounded-[28px] transition-all duration-500"
+            style={{
+              width: `min(${Math.round(albumArtSize * 0.44)}vw, ${Math.round(albumArtSize * 0.56)}vh, 780px)`,
+              boxShadow: `0 0 ${Math.round(albumArtGlow * 1.4)}px ${glowPalette.primary}66, 0 0 ${Math.round(albumArtGlow * 2.1)}px ${glowPalette.secondary}44`,
+              opacity: 0.48,
+            }}
+          >
+            <img
+              src={highestArtwork(nowPlaying.artworkUrl)}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="h-full w-full rounded-[inherit] object-cover"
+            />
+          </div>
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.16),rgba(0,0,0,0.58)_80%)]" />
+        </div>
+      )}
+      <AmbientEdgeLight palette={glowPalette} playing={playing && !theater} beatSeed={beatSeed} />
+      {lockScreenPlayer && !theater && (
+        <div className="pointer-events-none absolute inset-x-0 top-9 z-[2] flex flex-col items-center text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.5)]">
+          <span className="text-[clamp(44px,6vw,78px)] leading-none font-bold tracking-tight tabular-nums opacity-92">
+            {clockText}
+          </span>
+          <span className="mt-1 text-xs font-medium tracking-[0.14em] text-white/65 uppercase">
+            {new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
+          </span>
+        </div>
+      )}
       {theater && (
         <div className="pointer-events-none absolute inset-0 animate-fade-in bg-black">
           <VideoSurface fit="contain" className="size-full" />
@@ -938,22 +1023,24 @@ export function FullScreenPlayer() {
         </button>
       )}
 
-      {/* Apple's grid areas "controls lyrics": the artwork column, then the lyrics. */}
+      {/* Full-viewport overlay when lyrics are open in overlay mode; side-by-side when split or queue is open. */}
       <div
         className={
           theater
             ? `absolute inset-x-0 bottom-0 flex justify-center bg-[linear-gradient(to_top,rgb(0_0_0/0.72),rgb(0_0_0/0.35)_55%,transparent)] px-6 pt-32 pb-16 transition-[opacity,padding] duration-300 ease-panel${hidden}`
-            : videoLyricsOpen
-              ? 'grid h-full grid-cols-[min(76vw,980px)] grid-rows-[auto_minmax(0,1fr)] items-stretch justify-center gap-y-3 px-6 pt-12 pb-14 max-md:grid-cols-[minmax(0,1fr)]'
-              : `grid h-full items-center justify-center gap-x-[clamp(48px,7vw,144px)] px-[clamp(24px,9vw,144px)] py-16 max-md:px-6 max-md:pb-18 ${
-                column
-                  ? wideArt
-                    ? 'grid-cols-[min(43vw,var(--artw))_minmax(0,30vw)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[minmax(0,1fr)_auto] max-md:items-stretch max-md:gap-y-4'
-                    : 'grid-cols-[var(--art)_minmax(0,var(--lyrics-w,460px))] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[minmax(0,1fr)_auto] max-md:items-stretch max-md:gap-y-4'
-                  : wideArt
-                    ? 'grid-cols-[var(--artw)]'
-                    : 'grid-cols-[var(--art)]'
-              }`
+            : showLyrics && stageLayout === 'overlay' && !video
+              ? 'relative z-[1] flex h-full w-full flex-col justify-between px-[clamp(16px,4vw,52px)] pt-14 pb-18'
+              : videoLyricsOpen
+                ? 'grid h-full grid-cols-[min(76vw,980px)] grid-rows-[auto_minmax(0,1fr)] items-stretch justify-center gap-y-3 px-6 pt-12 pb-14 max-md:grid-cols-[minmax(0,1fr)]'
+                : `grid h-full items-center justify-center gap-x-[clamp(32px,4.5vw,76px)] px-[clamp(20px,5vw,68px)] py-14 max-md:px-6 max-md:pb-18 ${
+                  column
+                    ? wideArt
+                      ? 'grid-cols-[min(43vw,var(--artw))_minmax(0,38vw)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[minmax(0,1fr)_auto] max-md:items-stretch max-md:gap-y-4'
+                      : 'grid-cols-[var(--art)_minmax(0,max(var(--lyrics-w,520px),44vw))] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[minmax(0,1fr)_auto] max-md:items-stretch max-md:gap-y-4'
+                    : wideArt
+                      ? 'grid-cols-[var(--artw)]'
+                      : 'grid-cols-[var(--art)]'
+                }`
         }
         data-lyrics={column || undefined}
       >
@@ -962,22 +1049,29 @@ export function FullScreenPlayer() {
           className={
             theater
               ? 'flex w-[min(720px,100%)] min-w-0 flex-col'
-              : videoLyricsOpen
-                ? 'flex w-full min-w-0 flex-col'
-                : `flex min-w-0 flex-col ${wideArt ? (column ? 'w-[min(43vw,var(--artw))] max-md:w-full' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:order-2 max-md:w-full' : ''}`
+              : showLyrics && stageLayout === 'overlay' && !video
+                ? 'order-2 mx-auto mt-2 flex w-[min(760px,100%)] min-w-0 flex-col rounded-2xl bg-black/26 px-4 py-2.5 backdrop-blur-xl ring-1 ring-white/10'
+                : videoLyricsOpen
+                  ? 'flex w-full min-w-0 flex-col'
+                  : `flex min-w-0 flex-col ${wideArt ? (column ? 'w-[min(43vw,var(--artw))] max-md:w-full' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:order-2 max-md:w-full' : ''}`
           }
           aria-label="Player"
         >
           <div
             ref={artSlotRef}
-            className={`${videoLyricsOpen ? 'mx-auto w-[min(100%,calc((100dvh-430px)*1.7778))]' : wideArt ? (column ? 'w-[min(43vw,var(--artw))]' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:hidden' : ''}${theater ? ' hidden' : ''}`}
+            className={`${videoLyricsOpen ? 'mx-auto w-[min(100%,calc((100dvh-430px)*1.7778))]' : wideArt ? (column ? 'w-[min(43vw,var(--artw))]' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:hidden' : ''}${theater || (showLyrics && stageLayout === 'overlay' && !video) ? ' hidden' : ''}`}
           >
-            <div ref={artFlyRef} className="origin-center">
+            <div ref={artFlyRef} className="origin-center" style={{ transform: !video && !theater ? `scale(${Math.min(1.24, Math.max(0.7, albumArtSize / 105))})` : undefined }}>
               {/* Shrinks a touch while paused, as Apple's does. Beside a column, a music video plays here at 16:9. */}
               <div
-                className={`relative rounded-[10px] shadow-[0_8px_32px_#00000040] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none ${
+                className={`relative rounded-[10px] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none ${
                   videoLyricsOpen ? 'w-full' : wideArt ? (column ? 'w-[min(43vw,var(--artw))]' : 'w-(--artw)') : 'w-(--art)'
                 }${video || wideArt ? ' aspect-video overflow-hidden bg-black' : ' aspect-square'}${playing ? '' : ' scale-92'}`}
+                style={{
+                  boxShadow: !video
+                    ? `0 12px ${Math.round(28 + albumArtGlow * 0.9)}px ${glowPalette.primary}${Math.round(albumArtGlow * 0.72).toString(16).padStart(2, '0')}, 0 8px 32px #00000055`
+                    : '0 8px 32px #00000040',
+                }}
               >
                 {previousArtwork && !video && (
                   <img
@@ -1131,12 +1225,27 @@ export function FullScreenPlayer() {
         {showLyrics && (
           <section
             data-fs-column
-            className={`relative flex min-h-0 self-stretch [contain:layout_style] ${video ? 'w-full justify-center' : 'md:pl-6'}`}
+            className={`relative flex min-h-0 self-stretch [contain:layout_style] ${
+              stageLayout === 'overlay' && !video
+                ? 'order-1 w-full flex-1'
+                : video
+                  ? 'w-full justify-center'
+                  : 'md:pl-4'
+            }`}
             aria-label="Lyrics"
           >
-            {lyricsDragHandle}
-            {/* Mount unblurred lyrics right after the expand finishes, then enable line blur. */}
-            {settled && <LyricsPanel variant="full" deferMs={0} paused={isClosing} noBlur={!blurReady || isClosing} />}
+            {stageLayout === 'split' && !video && lyricsDragHandle}
+            {settled && (
+              <LyricsPanel
+                variant="full"
+                deferMs={0}
+                paused={isClosing}
+                noBlur={!blurReady || isClosing}
+                palette={glowPalette}
+                compact={stageLayout === 'split'}
+                onBeat={setBeatSeed}
+              />
+            )}
           </section>
         )}
         {showQueue && (
@@ -1151,7 +1260,6 @@ export function FullScreenPlayer() {
         )}
       </div>
 
-
       <button
         data-fs-corner
         className={`${corner} bottom-5 left-5 aria-pressed:text-primary`}
@@ -1161,6 +1269,17 @@ export function FullScreenPlayer() {
       >
         {showLyrics ? <LyricsActiveIcon size={18} /> : <LyricsIcon size={18} />}
       </button>
+      <button
+        data-fs-corner
+        className={`${corner} bottom-5 left-15 aria-pressed:text-primary`}
+        aria-label="Lyrics & Ambient Studio"
+        title="Lyrics & Ambient Studio"
+        aria-pressed={studioOpen}
+        onClick={() => setStudioOpen((open) => !open)}
+      >
+        <Sparkles size={17} />
+      </button>
+      {studioOpen && <LyricsStudioPopover onClose={() => setStudioOpen(false)} />}
       {/* Volume on the left (slider opens to its left), Up Next on the right. */}
       <div
         data-fs-corner
