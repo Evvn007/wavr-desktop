@@ -127,6 +127,22 @@
         border-radius: 18px;
         padding: 10px 16px;
       }
+      body[data-style="broadcast"] .stage { align-items: center; text-align: center; background: rgba(0, 0, 0, 0.42); border-radius: 18px; }
+      body[data-style="broadcast"] .word {
+        color: var(--lyric-accent, #e87d7b);
+        -webkit-text-fill-color: var(--lyric-accent, #e87d7b);
+        font-weight: 900;
+      }
+      body[data-style="broadcast"] .word.current {
+        background: var(--lyric-accent, #e87d7b);
+        -webkit-background-clip: border-box;
+        background-clip: border-box;
+        -webkit-text-fill-color: #0a0a0c;
+        color: #0a0a0c;
+        border-radius: 6px;
+        padding: 0 7px;
+        filter: drop-shadow(0 0 12px var(--lyric-accent, rgba(232, 125, 123, 0.65)));
+      }
       @media (prefers-reduced-motion: reduce) { .word { transition: none; } .word.current { transform: none; } }
       .line.swap { animation: line-swap 0.3s cubic-bezier(0.22, 1, 0.36, 1) both; }
       @keyframes line-swap {

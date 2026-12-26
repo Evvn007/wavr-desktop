@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LyricLine, LyricWord } from '@/lyrics/model';
+import { BroadcastIcon, broadcastIconKey } from './BroadcastIcons';
 import { iconForLine, iconForWord } from './wordIcons';
 
 const MONO_STACK = "'JetBrains Mono', 'SF Mono', 'Fira Code', ui-monospace, Menlo, monospace";
@@ -235,7 +236,7 @@ export function WebScene({ lines, currentIdx, posMs, highlight, basePx, wordIdx,
   );
 }
 
-/** Constellation: star-by-star constellation tracing every word across the sky. */
+/** Constellation (Video 2 exact look): 4-point star nodes, thin connecting vectors, glowing ring on active star, big bold active word vs tiny dim surrounding words. */
 export function ConstellationScene({ lines, currentIdx, posMs, highlight, basePx, wordIdx, onSeek }: SceneProps) {
   const entry = lines[currentIdx]!;
   const words = entry.words.slice(0, 10);
@@ -243,9 +244,9 @@ export function ConstellationScene({ lines, currentIdx, posMs, highlight, basePx
   const stars = useMemo(
     () =>
       words.map((_, i) => {
-        const seed = (currentIdx + 1) * 31 + i * 17;
-        const x = 12 + (i / Math.max(1, words.length - 1)) * 76;
-        const y = 24 + ((Math.sin(seed) * 0.5 + 0.5) * 48);
+        const seed = (currentIdx + 1) * 37 + i * 23;
+        const x = 10 + (i / Math.max(1, words.length - 1)) * 80;
+        const y = 22 + ((Math.sin(seed) * 0.5 + 0.5) * 52);
         return { x, y };
       }),
     [currentIdx, words.length],
@@ -253,10 +254,10 @@ export function ConstellationScene({ lines, currentIdx, posMs, highlight, basePx
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-4"
+      className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-black/55 px-4"
       onClick={() => onSeek(entry.line.timeMs)}
     >
-      <div className="relative h-[min(70%,380px)] w-full max-w-[680px]">
+      <div className="relative h-[min(78%,420px)] w-full max-w-[740px]">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full">
           {stars.map((s, i) => {
             if (i === 0) return null;
@@ -269,9 +270,9 @@ export function ConstellationScene({ lines, currentIdx, posMs, highlight, basePx
                 y1={prev.y}
                 x2={s.x}
                 y2={s.y}
-                stroke={lit ? highlight : 'rgba(255,255,255,0.16)'}
-                strokeWidth={lit ? 0.55 : 0.25}
-                strokeDasharray={lit ? undefined : '1.2 1.2'}
+                stroke={highlight}
+                strokeOpacity={lit ? 0.62 : 0.22}
+                strokeWidth={lit ? 0.35 : 0.22}
               />
             );
           })}
@@ -283,30 +284,110 @@ export function ConstellationScene({ lines, currentIdx, posMs, highlight, basePx
           return (
             <div
               key={i}
-              className="absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1.5 transition-all duration-300"
+              className="absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1 transition-all duration-300"
               style={{ left: `${s.x}%`, top: `${s.y}%` }}
             >
+              {/* 4-point sparkle star node + active circular halo ring */}
+              <div className="relative grid place-items-center">
+                {isCurrent && (
+                  <span
+                    className="absolute size-7 rounded-full border transition-all duration-300"
+                    style={{
+                      borderColor: `${highlight}aa`,
+                      boxShadow: `0 0 18px ${highlight}88, inset 0 0 10px ${highlight}44`,
+                    }}
+                  />
+                )}
+                <svg
+                  width={isCurrent ? 18 : 11}
+                  height={isCurrent ? 18 : 11}
+                  viewBox="0 0 24 24"
+                  fill={highlight}
+                  style={{
+                    opacity: isCurrent ? 1 : isSung ? 0.78 : 0.42,
+                    filter: isCurrent ? `drop-shadow(0 0 8px ${highlight})` : 'none',
+                  }}
+                >
+                  <path d="M12 1.5 14.3 9.7 22.5 12l-8.2 2.3L12 22.5l-2.3-8.2L1.5 12l8.2-2.3L12 1.5Z" />
+                </svg>
+              </div>
               <span
-                className="rounded-full transition-all duration-300"
+                className="whitespace-nowrap transition-all duration-300"
                 style={{
-                  width: isCurrent ? '12px' : isSung ? '7px' : '5px',
-                  height: isCurrent ? '12px' : isSung ? '7px' : '5px',
-                  background: isCurrent || isSung ? highlight : 'rgba(255,255,255,0.38)',
-                  boxShadow: isCurrent ? `0 0 22px 6px ${highlight}` : isSung ? `0 0 10px ${highlight}88` : 'none',
-                }}
-              />
-              <span
-                className="whitespace-nowrap font-semibold"
-                style={{
-                  fontSize: `${Math.max(13, basePx * (isCurrent ? 0.66 : 0.48))}px`,
+                  fontSize: `${isCurrent ? Math.max(22, basePx * 0.92) : Math.max(11, basePx * 0.36)}px`,
+                  fontWeight: isCurrent ? 800 : 400,
                   lineHeight: 1.35,
-                  color: isCurrent ? highlight : isSung ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.3)',
-                  textShadow: isCurrent ? `0 0 18px ${highlight}aa` : 'none',
+                  color: highlight,
+                  opacity: isCurrent ? 1 : isSung ? 0.72 : 0.46,
+                  textShadow: isCurrent ? `0 0 22px ${highlight}99` : 'none',
                 }}
               >
                 {w.text}
               </span>
             </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Broadcast (Video 1 exact look): centered bold album-colored words, active word inside a solid highlight box with dark knocked-out text, and monochrome vector silhouette icons inline. */
+export function BroadcastScene({ lines, currentIdx, posMs, highlight, basePx, wordIdx, onSeek }: SceneProps) {
+  const entry = lines[currentIdx]!;
+  return (
+    <div
+      className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black/55 px-6"
+      onClick={() => onSeek(entry.line.timeMs)}
+    >
+      <div
+        className="flex max-w-[820px] flex-wrap items-center justify-center gap-x-2.5 gap-y-2 text-center font-black tracking-[-0.03em]"
+        style={{
+          fontSize: `${Math.max(26, basePx * 1.32)}px`,
+          lineHeight: 1.24,
+          color: highlight,
+        }}
+      >
+        {entry.words.map((w, i) => {
+          const isCurrent = i === wordIdx;
+          const iconKey = broadcastIconKey(w.text);
+          const entered = posMs >= w.startMs - 80;
+          return (
+            <span
+              key={`${currentIdx}-${i}`}
+              className="inline-flex items-center gap-1.5 transition-all duration-200"
+              style={{
+                opacity: entered ? 1 : 0.48,
+                transform: isCurrent
+                  ? 'scale(1.06) rotate(-0.8deg)'
+                  : entered
+                    ? 'scale(1) rotate(0deg)'
+                    : 'scale(0.94) rotate(2deg)',
+                transitionTimingFunction: 'cubic-bezier(0.22, 1.35, 0.36, 1)',
+              }}
+            >
+              {iconKey && (
+                <span style={{ color: highlight, filter: `drop-shadow(0 0 8px ${highlight}66)` }}>
+                  <BroadcastIcon name={iconKey} size="0.88em" />
+                </span>
+              )}
+              <span
+                className={isCurrent ? 'rounded-[6px] px-2 py-0.5' : undefined}
+                style={
+                  isCurrent
+                    ? {
+                        backgroundColor: highlight,
+                        color: '#0a0a0c',
+                        boxShadow: `0 0 22px ${highlight}77`,
+                      }
+                    : {
+                        textShadow: `0 0 18px ${highlight}44`,
+                      }
+                }
+              >
+                {w.text}
+              </span>
+            </span>
           );
         })}
       </div>

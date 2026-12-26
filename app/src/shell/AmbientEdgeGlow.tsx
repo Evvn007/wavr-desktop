@@ -184,6 +184,18 @@ export function AmbientEdgeGlow({ artworkUrl, paused = false }: { artworkUrl: st
           borderRight: `1.5px solid ${rimBot}`,
         }}
       />
+      {/* Crisp Lumn-style neon perimeter rim hugging all four screen edges */}
+      <div
+        className="absolute inset-[1px] rounded-[inherit]"
+        style={{
+          border: `2px solid ${cssRgb(colors.pRgb, Math.min(0.96, strength * 1.15))}`,
+          boxShadow: [
+            `inset 0 0 ${Math.round(14 + intensity * 26)}px ${cssRgb(colors.pRgb, Math.min(0.85, strength * 0.95))}`,
+            `inset 0 0 ${Math.round(4 + intensity * 8)}px ${cssRgb(colors.sRgb, Math.min(0.95, strength * 1.1))}`,
+            `0 0 ${Math.round(12 + intensity * 18)}px ${cssRgb(colors.pRgb, Math.min(0.65, strength * 0.72))}`,
+          ].join(', '),
+        }}
+      />
       {/* Corner drifting blooms */}
       <div
         className="absolute -top-24 -left-24 size-[42vw] max-h-[460px] max-w-[460px] rounded-full blur-[90px]"

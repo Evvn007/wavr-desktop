@@ -6,6 +6,7 @@ import { getLyricsPlayhead, usePlayer } from '@/state/player';
 import { resolveEdgeColors } from './AmbientEdgeGlow';
 import {
   BranchesScene,
+  BroadcastScene,
   CodestyleScene,
   ConstellationScene,
   MagneticDotScene,
@@ -209,6 +210,9 @@ export function KineticLyricsView({
     wordIdx: currentWordIdx,
     onSeek,
   };
+
+  // --- Broadcast (Video 1 boxed active word + monochrome inline icons) ---
+  if (styleId === 'broadcast') return <BroadcastScene {...sceneProps} />;
 
   // --- Motion Scenes ---
   if (styleId === 'codestyle' || styleId === 'codestyle-visual') {

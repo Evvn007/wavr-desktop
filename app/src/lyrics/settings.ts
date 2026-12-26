@@ -29,6 +29,7 @@ export type LyricStyleFamily = 'Default' | 'Kinetic Type' | 'Motion Scenes' | 'M
 
 export type LyricStyleId =
   | 'classic'
+  | 'broadcast'
   | 'kinetic-glow'
   | 'ship'
   | 'fisheye'
@@ -58,6 +59,7 @@ export const LYRIC_STYLES: ReadonlyArray<{
 }> = [
   { id: 'classic', label: 'Classic', family: 'Default', detail: 'Standard word-synced scrolling lyrics' },
   // Kinetic Type
+  { id: 'broadcast', label: 'Broadcast', family: 'Kinetic Type', detail: 'Boxed active word highlight with monochrome inline icons' },
   { id: 'kinetic-glow', label: 'Kinetic Glow', family: 'Kinetic Type', detail: 'Big bold words with spring motion and glowing active word' },
   { id: 'ship', label: 'Ship', family: 'Kinetic Type', detail: 'Words land one by one on a wall drifting in 3D' },
   { id: 'fisheye', label: 'Fisheye', family: 'Kinetic Type', detail: 'Tight stack of three words bulging through a lens' },
