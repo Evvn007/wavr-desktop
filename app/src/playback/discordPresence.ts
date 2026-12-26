@@ -119,7 +119,7 @@ export function startPublisher(): () => void {
   const soon = (force = false) => {
     if (force) forced = true;
     clearTimeout(timer);
-    timer = setTimeout(publish, 400);
+    timer = setTimeout(publish, 150);
   };
 
   let audio: HTMLMediaElement | null = null;
@@ -134,9 +134,16 @@ export function startPublisher(): () => void {
   const offPlayer = usePlayer.subscribe((state, before) => {
     // The decks are made on the first play, and a crossfade swaps them: follow the element, not the counter.
     if (getAudio() !== audio) bindAudio();
-    if (state.nowPlaying?.videoId !== before.nowPlaying?.videoId || state.status !== before.status) {
-      // Resuming after a pause is a fresh push: the old timestamps are stale.
-      soon(before.status === 'paused' && state.status === 'playing');
+    if (
+      state.nowPlaying?.videoId !== before.nowPlaying?.videoId ||
+      state.nowPlaying?.spotifyId !== before.nowPlaying?.spotifyId ||
+      state.status !== before.status
+    ) {
+      // Track switch, resolved Spotify link, or resume: send fresh timestamps promptly.
+      soon(
+        state.nowPlaying?.videoId !== before.nowPlaying?.videoId ||
+          (before.status === 'paused' && state.status === 'playing'),
+      );
     } else if (state.nowPlaying?.stream !== before.nowPlaying?.stream) {
       // The same track at a new quality (an upgrade or its fallback): the card
       // has to say so, and only the stream figures changed.
@@ -158,7 +165,7 @@ export function startPublisher(): () => void {
         soon(true);
       })
       .catch(() => undefined);
-  }, 2_000);
+  }, 1_000);
   soon(true);
   // Republish every 30 s while playing: Discord opened mid-song (or a
   // dropped RPC pipe) gets the card without waiting for the next track.
