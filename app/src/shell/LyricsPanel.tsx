@@ -18,12 +18,9 @@ import {
 } from '@/lyrics/settings';
 import { sourceById, type LyricsSourceId } from '@/lyrics/sources';
 import { useLyrics, useLyricsUi } from '@/lyrics/useLyrics';
-import { parseTtml } from '@/lyrics/parse';
-import { DEFAULT_GLOW_PALETTE, loadGlowPalette, type GlowPalette } from '@/lib/artworkGlowPalette';
 import { useIsDarkTheme } from '@/lib/usePageTint';
 import { setKaraokeSingable, useKaraoke } from '@/playback/karaoke/store';
 import { getAudio, getAudioOutputDelaySec, getLyricsPlayhead as getPlayhead, isRemote, usePlayer } from '@/state/player';
-import { AnimatedLyricsStage } from './AnimatedLyricsStage';
 import { KaraokeControl, KaraokeNote } from './KaraokeControl';
 import { LyricsSettings } from './LyricsSettings';
 
@@ -763,63 +760,10 @@ type CommittedLyrics = {
   picked: LyricsSourceId | undefined;
 };
 
-function FullAnimatedLyrics({
-  ttml,
-  paused,
-  palette,
-  compact,
-  onBeat,
-}: {
-  ttml: string;
-  paused: boolean;
-  palette: GlowPalette;
-  compact: boolean;
-  onBeat?: (seed: number) => void;
-}) {
-  const offsetMs = useLyricsSettings((s) => s.offsetMs);
-  const nowPlaying = usePlayer((s) => s.nowPlaying);
-  const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering');
-  const seek = usePlayer((s) => s.seek);
-  const lines = useMemo(() => parseTtml(ttml), [ttml]);
-  const [positionMs, setPositionMs] = useState(() =>
-    adjustedLyricsPositionMs(Math.trunc(Math.max(0, (getPlayhead()?.sec ?? getAudio()?.currentTime ?? 0) - getAudioOutputDelaySec()) * 1000), offsetMs),
-  );
-
-  useEffect(() => {
-    if (paused) return;
-    let raf = 0;
-    const read = () => {
-      const audio = getAudio();
-      const rawSec = isRemote()
-        ? (getPlayhead()?.sec ?? 0)
-        : Math.max(0, (getPlayhead()?.sec ?? audio?.currentTime ?? 0) - getAudioOutputDelaySec());
-      setPositionMs(adjustedLyricsPositionMs(Math.trunc(rawSec * 1000), offsetMs));
-      raf = requestAnimationFrame(read);
-    };
-    raf = requestAnimationFrame(read);
-    return () => cancelAnimationFrame(raf);
-  }, [paused, offsetMs]);
-
-  return (
-    <AnimatedLyricsStage
-      lines={lines}
-      positionMs={positionMs}
-      playing={playing && !paused}
-      palette={palette}
-      title={nowPlaying?.title ?? ''}
-      artist={nowPlaying?.artist ?? ''}
-      artworkUrl={nowPlaying?.artworkUrl ?? null}
-      compact={compact}
-      onBeat={onBeat}
-      onSeekMs={(timeMs) => seek(adjustedLyricsSeekTargetSec(timeMs, offsetMs))}
-    />
-  );
-}
-
 /**
  * The lyrics, with their provider picker and empty states: the side panel
- * (report §7), and the full-screen player, where all 19 Verci/Lumn-inspired
- * animated styles float directly over the glowing album artwork.
+ * (report §7), and the right-hand column of the full-screen player, where the
+ * lines are larger and the player's mesh stands in for the Canvas.
  */
 export function LyricsPanel({
   variant = 'panel',
@@ -827,9 +771,6 @@ export function LyricsPanel({
   paused = false,
   noBlur = false,
   darkSurface = false,
-  palette,
-  compact = false,
-  onBeat,
 }: {
   variant?: 'panel' | 'full';
   deferMs?: number;
@@ -837,31 +778,11 @@ export function LyricsPanel({
   noBlur?: boolean;
   /** Forces dark-glass styling inside the full-screen video overlay regardless of app light mode. */
   darkSurface?: boolean;
-  /** Pre-extracted 4-color glow palette shared with AmbientEdgeLight. */
-  palette?: GlowPalette;
-  /** Slightly tightens type scale when paired side-by-side beside artwork. */
-  compact?: boolean;
-  /** Callback fired on active word/line advance for Music Sync ambient rim pulses. */
-  onBeat?: (seed: number) => void;
 }) {
   const lyrics = useLyrics();
   const hasTrack = usePlayer((s) => s.nowPlaying !== null);
   const videoId = usePlayer((s) => s.nowPlaying?.videoId ?? '');
-  const artworkUrl = usePlayer((s) => s.nowPlaying?.artworkUrl ?? null);
   const status = usePlayer((s) => s.status);
-  const [localPalette, setLocalPalette] = useState<GlowPalette>(DEFAULT_GLOW_PALETTE);
-  useEffect(() => {
-    if (palette) return;
-    let alive = true;
-    void loadGlowPalette(artworkUrl).then((next) => {
-      if (alive) setLocalPalette(next);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [artworkUrl, palette]);
-  const effectivePalette = palette ?? localPalette;
-
   // A provider picked by hand that came back with nothing is named in the
   // empty state: the lyrics didn't go missing, this one provider hasn't got them.
   const picked = useLyricsUi((s) => s.picked[videoId]);
@@ -905,10 +826,12 @@ export function LyricsPanel({
     (status === 'loading' ||
       (lyrics.isPending && (lyrics.fetchStatus !== 'idle' || status !== 'error')) ||
       (lyrics.isFetching && !displayResult) ||
-      (!fullVariantOrReady(variant === 'full', fontReady) && Boolean(displayResult)));
+      (Boolean(displayResult) && !fontReady));
   const full = variant === 'full';
   // Karaoke is offered, and cuts, only where the playing song's lyrics are timed word by
   // word: not the previous song's, held on screen while this one loads.
+  // Real word timings only: the display document's estimated word
+  // boundaries (line-timed sources) must not offer karaoke.
   const singable = useMemo(
     () => !holdingPrevious && !!lyrics.data?.wordSynced,
     [holdingPrevious, lyrics.data],
@@ -958,25 +881,15 @@ export function LyricsPanel({
         </div>
       ) : displayResult ? (
         mountReady ? (
-          full ? (
-            <FullAnimatedLyrics
-              ttml={displayResult.displayTtml ?? displayResult.ttml}
-              paused={paused || holdingPrevious}
-              palette={effectivePalette}
-              compact={compact}
-              onBeat={onBeat}
-            />
-          ) : (
-            <LyricsView
-              ttml={displayResult.displayTtml ?? displayResult.ttml}
-              full={full}
-              trackId={displayVideoId}
-              paused={paused || holdingPrevious}
-              noBlur={noBlur}
-              hasCanvas={Boolean(canvas)}
-              darkSurface={darkSurface}
-            />
-          )
+          <LyricsView
+            ttml={displayResult.displayTtml ?? displayResult.ttml}
+            full={full}
+            trackId={displayVideoId}
+            paused={paused || holdingPrevious}
+            noBlur={noBlur}
+            hasCanvas={Boolean(canvas)}
+            darkSurface={darkSurface}
+          />
         ) : (
           <div className="min-h-0 flex-1" />
         )
@@ -993,8 +906,4 @@ export function LyricsPanel({
       )}
     </div>
   );
-}
-
-function fullVariantOrReady(isFull: boolean, fontReady: boolean): boolean {
-  return isFull || fontReady;
 }

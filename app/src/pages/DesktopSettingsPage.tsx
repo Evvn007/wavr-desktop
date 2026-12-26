@@ -1,9 +1,8 @@
-import { Layers, Monitor, Sliders, Sparkles } from 'lucide-react';
+import { Layers, Monitor, Sliders } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { desktop, useDesktopSettings, useSetDesktopSettings, type SpotifyCatchupSnapshot } from '@/desktop';
 import { useLyricsSettings } from '@/lyrics/settings';
-import { useLyricsVisualSettings } from '@/lyrics/visualSettings';
 import { Toggle } from './IntegrationSettings';
 import { settingsUi } from './settingsStyles';
 
@@ -138,65 +137,9 @@ export default function DesktopSettingsPage() {
             />
           </section>
         )}
-        <LyricsAmbientSection />
         {desktop?.spotifyCatchup && <SpotifyCatchupSection />}
       </div>
     </div>
-  );
-}
-
-/** Verci + Lumn parity settings reachable from Desktop Settings as well as the in-player Studio. */
-function LyricsAmbientSection() {
-  const s = useLyricsVisualSettings();
-  return (
-    <section className={settingsUi.group}>
-      <div className={settingsUi.row}>
-        <div className={settingsUi.rowText}>
-          <span>Lyrics & Ambient Lighting</span>
-          <span className={settingsUi.rowDetail}>
-            19 animated styles, 7 fonts, and Lumn-style screen-edge glow. Open the Sparkles Studio button in Full-Screen Player to customize every style and color live.
-          </span>
-        </div>
-      </div>
-      <Toggle
-        label="Ambient edge light"
-        detail="Glowing album-art rim lighting around the full-screen lyrics stage."
-        icon={<Sparkles size={18} />}
-        checked={s.ambientEnabled}
-        onChange={(on) => s.set('ambientEnabled', on)}
-      />
-      <Toggle
-        label="Keep screen awake"
-        detail="Prevents the display from sleeping while music plays in Full-Screen Player."
-        icon={<Monitor size={18} />}
-        checked={s.keepScreenAwake}
-        onChange={(on) => s.set('keepScreenAwake', on)}
-      />
-      <Toggle
-        label="Auto sync lyrics"
-        detail="Automatically scrolls and spotlights each word as it is sung."
-        icon={<Sliders size={18} />}
-        checked={s.autoSync}
-        onChange={(on) => s.set('autoSync', on)}
-      />
-      <Toggle
-        label="Lock screen player"
-        detail="Show a large live clock and date over the full-screen ambient player."
-        icon={<Layers size={18} />}
-        checked={s.lockScreenPlayer}
-        onChange={(on) => s.set('lockScreenPlayer', on)}
-      />
-      <Toggle
-        label="Show in Dock"
-        detail="Keep wavr visible in the macOS Dock or Windows/Linux taskbar."
-        icon={<Monitor size={18} />}
-        checked={s.showInDock}
-        onChange={(on) => {
-          s.set('showInDock', on);
-          desktop?.lyricsDisplay?.setShowInDock(on);
-        }}
-      />
-    </section>
   );
 }
 

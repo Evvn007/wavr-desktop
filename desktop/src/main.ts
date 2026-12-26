@@ -1,7 +1,7 @@
 // First: the `browser` global the extension's lib code expects.
 import { chromeUserAgent, EXTENSION_ORIGIN, extensionStorage, setTabsHost } from './browserShim';
 
-import { app, BrowserWindow, ipcMain, net, powerSaveBlocker, protocol, session } from 'electron';
+import { app, BrowserWindow, ipcMain, net, protocol, session } from 'electron';
 // Namespace import only for the castlabs-only `components` API below,
 // which stock Electron (and its types) does not have.
 import * as electronModule from 'electron';
@@ -768,30 +768,6 @@ app.whenReady().then(async () => {
   });
   ipcMain.on('wavr-desktop:open-external', (event, url: unknown) => {
     if (fromPage(event) && typeof url === 'string') openExternally(url);
-  });
-
-  // Verci + Lumn parity: keep display awake while lyrics play, and toggle Dock / taskbar presence.
-  let keepAwakeBlockerId: number | null = null;
-  ipcMain.on('wavr-display:keep-awake', (event, on: unknown) => {
-    if (!fromPage(event)) return;
-    if (on) {
-      if (keepAwakeBlockerId === null || !powerSaveBlocker.isStarted(keepAwakeBlockerId)) {
-        keepAwakeBlockerId = powerSaveBlocker.start('prevent-display-sleep');
-      }
-    } else if (keepAwakeBlockerId !== null) {
-      if (powerSaveBlocker.isStarted(keepAwakeBlockerId)) powerSaveBlocker.stop(keepAwakeBlockerId);
-      keepAwakeBlockerId = null;
-    }
-  });
-  ipcMain.on('wavr-display:show-in-dock', (event, on: unknown) => {
-    if (!fromPage(event)) return;
-    const show = Boolean(on);
-    if (process.platform === 'darwin') {
-      if (show) void app.dock?.show();
-      else app.dock?.hide();
-    } else {
-      mainWindow?.setSkipTaskbar(!show);
-    }
   });
 
   // Native Bit-Perfect audio engine: WASAPI Exclusive, Windows only.

@@ -328,10 +328,6 @@ interface DesktopApi {
     stop(): Promise<void>;
     onStateChange(callback: (state: ExclusiveAudioState) => void): () => void;
   };
-  lyricsDisplay?: {
-    setKeepAwake(on: boolean): void;
-    setShowInDock(on: boolean): void;
-  };
   /** Software updates from the app's GitHub releases (desktop/src/updates.ts). */
   updates?: {
     snapshot(): Promise<UpdateSnapshot | null>;
