@@ -30,10 +30,12 @@ import { useUi } from '@/state/ui';
 import { desktop } from '@/desktop';
 import { useHasVideo } from '@/state/video';
 import { useLyrics } from '@/lyrics/useLyrics';
+import { AmbientRimLight } from './AmbientRimLight';
 import { Credits, PageLink, pageLink } from './Lcd';
 import { LyricsPanel, preloadLyricFont } from './LyricsPanel';
 import { MeshBackdrop } from './MeshBackdrop';
 import { MixingLabel } from './MixingLabel';
+import { VerciLyricsOverlay, type VerciLyricStyle } from './VerciLyricsOverlay';
 import { albumPageFor } from './nowPlayingLinks';
 import { UpNext } from './UpNext';
 import { MixWindowHighlight, NerdStats } from './NerdStats';
@@ -427,6 +429,22 @@ export function FullScreenPlayer() {
   const previousArtwork = usePreviousArtwork(nowPlaying?.artworkUrl ?? null, artTransition && !video);
   const [idle, setIdle] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
+  const [rimGlow, setRimGlow] = useState(() => localStorage.getItem('wavr:exp-rim-glow') !== '0');
+  const [lyricStyle, setLyricStyle] = useState<VerciLyricStyle>(() => {
+    const raw = localStorage.getItem('wavr:exp-lyric-style');
+    return raw === 'cinema' || raw === 'code' || raw === 'aurora' ? raw : 'classic';
+  });
+  const pickLyricStyle = (next: VerciLyricStyle) => {
+    setLyricStyle(next);
+    localStorage.setItem('wavr:exp-lyric-style', next);
+  };
+  const toggleRimGlow = () => {
+    setRimGlow((prev) => {
+      const next = !prev;
+      localStorage.setItem('wavr:exp-rim-glow', next ? '1' : '0');
+      return next;
+    });
+  };
   const [settled, setSettled] = useState(false);
   const [blurReady, setBlurReady] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -908,9 +926,46 @@ export function FullScreenPlayer() {
         <span className="h-1 w-9 rounded-pill bg-white/30 transition-[width,background-color] duration-150 group-hover/grabber:w-11 group-hover/grabber:bg-white/55 group-focus-visible/grabber:bg-white/65" />
       </button>
 
+      <AmbientRimLight enabled={rimGlow && !video} />
       <button ref={close} data-fs-corner className={`${corner} top-4 left-5`} aria-label="Close" onClick={() => setFullScreen(false)}>
         <ChevronDown size={22} />
       </button>
+      {/* Experimental Verci/Novastarr lyric style & Lumn rim glow switcher */}
+      <div
+        data-fs-corner
+        className={`absolute top-[18px] left-16 z-3 flex items-center gap-0.5 rounded-full border border-white/12 bg-black/38 p-0.5 backdrop-blur-md transition-opacity duration-300 max-sm:hidden${hidden}`}
+        role="group"
+        aria-label="Visual style"
+      >
+        {([
+          ['classic', 'Classic'],
+          ['cinema', 'Cinema'],
+          ['code', 'Code'],
+          ['aurora', 'Aurora'],
+        ] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => pickLyricStyle(id)}
+            className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              lyricStyle === id ? 'bg-white/20 text-white' : 'text-white/55 hover:text-white/85'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="mx-0.5 h-3.5 w-px bg-white/15" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={toggleRimGlow}
+          aria-pressed={rimGlow}
+          className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+            rimGlow ? 'bg-white/20 text-white' : 'text-white/45 hover:text-white/80'
+          }`}
+        >
+          Glow
+        </button>
+      </div>
       {/* The music video's quality, just inside the full-screen button. */}
       {video && (
         <div
@@ -1136,7 +1191,12 @@ export function FullScreenPlayer() {
           >
             {lyricsDragHandle}
             {/* Mount unblurred lyrics right after the expand finishes, then enable line blur. */}
-            {settled && <LyricsPanel variant="full" deferMs={0} paused={isClosing} noBlur={!blurReady || isClosing} />}
+            {settled &&
+              (lyricStyle === 'classic' ? (
+                <LyricsPanel variant="full" deferMs={0} paused={isClosing} noBlur={!blurReady || isClosing} />
+              ) : (
+                <VerciLyricsOverlay style={lyricStyle} paused={isClosing} />
+              ))}
           </section>
         )}
         {showQueue && (

@@ -839,6 +839,24 @@ nav a, nav button { pointer-events: auto; cursor: pointer; }
   from { transform: scale(0.955) translateY(16px); opacity: 0.2; filter: blur(4px); }
   to { transform: scale(1) translateY(0); opacity: 1; filter: blur(0); }
 }
+
+/* Experimental Lumn ambient rim lighting & Verci/Novastarr kinetic lyrics */
+@keyframes lumn-breathe {
+  0%, 100% { opacity: 0.34; transform: scale(1); }
+  50% { opacity: 0.62; transform: scale(1.045); }
+}
+@keyframes verci-cinema-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.96); filter: blur(8px); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+@keyframes verci-code-in {
+  from { opacity: 0; transform: translateX(-8px); filter: blur(3px); }
+  to { opacity: 1; transform: translateX(0); filter: blur(0); }
+}
+@keyframes verci-aurora-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); filter: blur(10px); letter-spacing: 0.06em; }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); letter-spacing: 0.01em; }
+}
 @media (prefers-reduced-motion: reduce) {
   #root { transition: none; }
   :root.wavr-restoring #root { animation: none; }
