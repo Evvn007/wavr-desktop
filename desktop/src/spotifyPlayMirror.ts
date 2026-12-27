@@ -729,8 +729,15 @@ function injectPageScript(): void {
   if (!win || win.isDestroyed()) return;
   if (!win.webContents.getURL().startsWith('https://open.spotify.com/')) return;
   win.webContents.setAudioMuted(true);
+  const script = spotifyPlayMirrorPageScript(PAGE_DEVICE_NAME, leaveOutAds());
+  const wrapped = `(function(){try{${script};return null;}catch(e){return String((e&&e.stack)||e);}})()`;
   void win.webContents
-    .executeJavaScript(spotifyPlayMirrorPageScript(PAGE_DEVICE_NAME, leaveOutAds()))
+    .executeJavaScript(wrapped)
+    .then((errText: unknown) => {
+      if (typeof errText === 'string' && errText) {
+        log(`page script threw: ${errText}`);
+      }
+    })
     .catch((error: unknown) => log(`page script inject failed (will retry on load): ${String(error)}`));
 }
 

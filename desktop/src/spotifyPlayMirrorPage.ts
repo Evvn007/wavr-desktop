@@ -383,13 +383,6 @@ const PAGE_SCRIPT = String.raw`
     return null;
   }
   function resolve() {
-    if (directPlayerReady()) {
-      return {
-        player: directService("PlayerAPI"),
-        devices: directService("ConnectDevicesAPI"),
-        sdk: directService("PlayerSDK")
-      };
-    }
     var registry = findRegistry();
     if (!registry || !registry._map) return null;
     var keys = {};
@@ -544,6 +537,7 @@ const PAGE_SCRIPT = String.raw`
       return true;
     }
   };
+  var booted = false;
   function boot() {
     if (booted) return;
     if (!document.body) { setTimeout(boot, 250); return; }

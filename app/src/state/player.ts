@@ -1382,8 +1382,43 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
         decks?.[active]?.engine.promotePrefetched();
         // In a party, a resume waits for the instant the server schedules for everyone.
         if (!partyHooks?.shouldDeferPlay()) {
+          // Lock volume before play() and ramp up smoothly over ~85ms so resume
+          // never blasts at 1.0 or jitters after sitting paused.
+          const { volume: targetVol, muted: isMuted } = get();
+          const targetLevel = (isMuted ? 0 : Math.min(1, Math.max(0, targetVol))) * sleepGain * skipGain;
+          const activeDeck = decks?.[active];
+          const desired = targetLevel * (activeDeck?.gain ?? 1);
+          if (graph) {
+            const gNow = graph.ctx.currentTime;
+            try {
+              graph.master.gain.cancelScheduledValues(gNow);
+              graph.master.gain.setValueAtTime(0, gNow);
+              graph.master.gain.linearRampToValueAtTime(targetLevel, gNow + 0.085);
+              if (activeDeck) {
+                graph.decks[active]!.fader.gain.cancelScheduledValues(gNow);
+                graph.decks[active]!.fader.gain.setValueAtTime(activeDeck.gain, gNow);
+              }
+            } catch {
+              applyVolumes();
+            }
+          } else {
+            audio.volume = 0;
+          }
           audio.muted = false;
           void audio.play().catch((e: unknown) => trackLog.w(`play() refused: ${String(e)}`));
+          if (!graph && desired > 0) {
+            const fadeStart = performance.now();
+            const rampDirect = (ts: number) => {
+              const t = Math.min(1, (ts - fadeStart) / 85);
+              if (audio.paused) return;
+              audio.volume = desired * t;
+              if (t < 1) requestAnimationFrame(rampDirect);
+              else applyVolumes();
+            };
+            requestAnimationFrame(rampDirect);
+          } else if (!graph) {
+            applyVolumes();
+          }
         }
       }
     } else {

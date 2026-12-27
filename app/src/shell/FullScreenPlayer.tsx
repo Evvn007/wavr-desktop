@@ -1,4 +1,4 @@
-import { ChevronDown, Maximize, Minimize } from 'lucide-react';
+import { ChevronDown, Maximize, Minimize, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useLocation } from 'react-router';
 import {
@@ -30,7 +30,7 @@ import { useUi } from '@/state/ui';
 import { desktop } from '@/desktop';
 import { useHasVideo } from '@/state/video';
 import { useLyrics } from '@/lyrics/useLyrics';
-import { AmbientRimLight } from './AmbientRimLight';
+import { AmbientRimLight, GlowSettingsPopover, loadGlowSettings, type GlowSettings } from './AmbientRimLight';
 import { Credits, PageLink, pageLink } from './Lcd';
 import { LyricsPanel, preloadLyricFont } from './LyricsPanel';
 import { MeshBackdrop } from './MeshBackdrop';
@@ -430,9 +430,11 @@ export function FullScreenPlayer() {
   const [idle, setIdle] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [rimGlow, setRimGlow] = useState(() => localStorage.getItem('wavr:exp-rim-glow') !== '0');
+  const [glowSettings, setGlowSettings] = useState<GlowSettings>(() => loadGlowSettings());
+  const [glowMenuOpen, setGlowMenuOpen] = useState(false);
   const [lyricStyle, setLyricStyle] = useState<VerciLyricStyle>(() => {
     const raw = localStorage.getItem('wavr:exp-lyric-style');
-    return raw === 'cinema' || raw === 'code' || raw === 'aurora' || raw === 'chat' ? raw : 'classic';
+    return raw === 'cinema' || raw === 'code' || raw === 'aurora' || raw === 'chat' || raw === 'celestial' ? raw : 'classic';
   });
   const pickLyricStyle = (next: VerciLyricStyle) => {
     setLyricStyle(next);
@@ -926,14 +928,14 @@ export function FullScreenPlayer() {
         <span className="h-1 w-9 rounded-pill bg-white/30 transition-[width,background-color] duration-150 group-hover/grabber:w-11 group-hover/grabber:bg-white/55 group-focus-visible/grabber:bg-white/65" />
       </button>
 
-      <AmbientRimLight enabled={rimGlow && !video} />
+      <AmbientRimLight enabled={rimGlow && !video} settings={glowSettings} />
       <button ref={close} data-fs-corner className={`${corner} top-4 left-5`} aria-label="Close" onClick={() => setFullScreen(false)}>
         <ChevronDown size={22} />
       </button>
       {/* Experimental Verci/Novastarr lyric style & Lumn rim glow switcher (minimal, no card shape) */}
       <div
         data-fs-corner
-        className={`absolute top-[22px] left-16 z-3 flex items-center gap-3.5 transition-opacity duration-300 max-sm:hidden ${hidden}`}
+        className={`absolute top-[22px] left-16 z-20 flex items-center gap-3.5 transition-opacity duration-300 max-sm:hidden ${hidden}`}
         role="group"
         aria-label="Visual style"
       >
@@ -943,6 +945,7 @@ export function FullScreenPlayer() {
           ['code', 'Code'],
           ['aurora', 'Aurora'],
           ['chat', 'Chat'],
+          ['celestial', 'Celestial'],
         ] as const).map(([id, label]) => (
           <button
             key={id}
@@ -964,24 +967,43 @@ export function FullScreenPlayer() {
           </button>
         ))}
         <span className="h-3 w-px bg-white/18" aria-hidden="true" />
-        <button
-          type="button"
-          onClick={toggleRimGlow}
-          aria-pressed={rimGlow}
-          className={`relative cursor-pointer py-1 text-[12px] font-medium tracking-[0.01em] transition-[color,opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.95] ${
-            rimGlow
-              ? 'text-white'
-              : 'text-white/40 hover:text-white/80'
-          }`}
-        >
-          Glow
-          {rimGlow && (
-            <span
-              className="absolute inset-x-0 -bottom-0.5 h-[1.5px] rounded-full bg-white/90"
-              aria-hidden="true"
-            />
+        <div className="relative flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleRimGlow}
+            aria-pressed={rimGlow}
+            className={`relative cursor-pointer py-1 text-[12px] font-medium tracking-[0.01em] transition-[color,opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.95] ${
+              rimGlow
+                ? 'text-white'
+                : 'text-white/40 hover:text-white/80'
+            }`}
+          >
+            Glow
+            {rimGlow && (
+              <span
+                className="absolute inset-x-0 -bottom-0.5 h-[1.5px] rounded-full bg-white/90"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setGlowMenuOpen((v) => !v)}
+            aria-expanded={glowMenuOpen}
+            aria-label="Glow settings"
+            title="Glow settings"
+            className={`cursor-pointer rounded-full p-1 transition-[color,background-color] duration-150 ${
+              glowMenuOpen ? 'bg-white/16 text-white' : 'text-white/45 hover:bg-white/10 hover:text-white/85'
+            }`}
+          >
+            <SlidersHorizontal size={12} />
+          </button>
+          {glowMenuOpen && (
+            <div className="absolute top-full left-0 z-30">
+              <GlowSettingsPopover settings={glowSettings} onChange={setGlowSettings} />
+            </div>
           )}
-        </button>
+        </div>
       </div>
       {/* The music video's quality, just inside the full-screen button. */}
       {video && (
@@ -1011,13 +1033,16 @@ export function FullScreenPlayer() {
       )}
 
       {/* Apple's grid areas "controls lyrics": the artwork column, then the lyrics. */}
+      {/* In Celestial mode with lyrics open, keep the artwork centered cleanly while the constellation spreads across the entire screen. */}
       <div
         className={
           theater
             ? `absolute inset-x-0 bottom-0 flex justify-center bg-[linear-gradient(to_top,rgb(0_0_0/0.72),rgb(0_0_0/0.35)_55%,transparent)] px-6 pt-32 pb-16 transition-[opacity,padding] duration-300 ease-panel${hidden}`
-            : videoLyricsOpen
-              ? 'grid h-full grid-cols-[min(76vw,980px)] grid-rows-[auto_minmax(0,1fr)] items-stretch justify-center gap-y-3 px-6 pt-12 pb-14 max-md:grid-cols-[minmax(0,1fr)]'
-              : `grid h-full items-center justify-center gap-x-[clamp(48px,7vw,144px)] px-[clamp(24px,9vw,144px)] py-16 max-md:px-6 max-md:pb-18 ${
+            : showLyrics && lyricStyle === 'celestial' && !video
+              ? 'relative flex h-full w-full items-center justify-center px-6 py-16'
+              : videoLyricsOpen
+                ? 'grid h-full grid-cols-[min(76vw,980px)] grid-rows-[auto_minmax(0,1fr)] items-stretch justify-center gap-y-3 px-6 pt-12 pb-14 max-md:grid-cols-[minmax(0,1fr)]'
+                : `grid h-full items-center justify-center gap-x-[clamp(48px,7vw,144px)] px-[clamp(24px,9vw,144px)] py-16 max-md:px-6 max-md:pb-18 ${
                 column
                   ? wideArt
                     ? 'grid-cols-[min(43vw,var(--artw))_minmax(0,30vw)] max-md:grid-cols-[minmax(0,1fr)] max-md:grid-rows-[minmax(0,1fr)_auto] max-md:items-stretch max-md:gap-y-4'
@@ -1032,14 +1057,22 @@ export function FullScreenPlayer() {
         <section
           ref={playerColRef}
           className={
-            theater
-              ? 'flex w-[min(720px,100%)] min-w-0 flex-col'
-              : videoLyricsOpen
-                ? 'flex w-full min-w-0 flex-col'
-                : `flex min-w-0 flex-col ${wideArt ? (column ? 'w-[min(43vw,var(--artw))] max-md:w-full' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:order-2 max-md:w-full' : ''}`
+            showLyrics && lyricStyle === 'celestial' && !video
+              ? 'group/celestial-cover relative z-1 flex w-[min(360px,78vw)] min-w-0 flex-col opacity-0 transition-opacity duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] hover:opacity-100 focus-within:opacity-100'
+              : theater
+                ? 'flex w-[min(720px,100%)] min-w-0 flex-col'
+                : videoLyricsOpen
+                  ? 'flex w-full min-w-0 flex-col'
+                  : `flex min-w-0 flex-col ${wideArt ? (column ? 'w-[min(43vw,var(--artw))] max-md:w-full' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:order-2 max-md:w-full' : ''}`
           }
           aria-label="Player"
         >
+          {showLyrics && lyricStyle === 'celestial' && !video && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 z-[-1] bg-black/42 opacity-0 transition-opacity duration-350 group-hover/celestial-cover:opacity-100"
+            />
+          )}
           <div
             ref={artSlotRef}
             className={`${videoLyricsOpen ? 'mx-auto w-[min(100%,calc((100dvh-430px)*1.7778))]' : wideArt ? (column ? 'w-[min(43vw,var(--artw))]' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:hidden' : ''}${theater ? ' hidden' : ''}`}
@@ -1203,7 +1236,13 @@ export function FullScreenPlayer() {
         {showLyrics && (
           <section
             data-fs-column
-            className={`relative flex min-h-0 self-stretch [contain:layout_style] ${video ? 'w-full justify-center' : 'md:pl-6'}`}
+            className={
+              lyricStyle === 'celestial' && !video
+                ? 'pointer-events-none fixed inset-0 z-10'
+                : `relative z-10 flex min-h-0 self-stretch [contain:layout_style] ${
+                    video ? 'w-full justify-center' : 'md:pl-6'
+                  }`
+            }
             aria-label="Lyrics"
           >
             {lyricsDragHandle}
