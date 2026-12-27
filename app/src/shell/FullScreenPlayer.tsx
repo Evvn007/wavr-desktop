@@ -1175,7 +1175,7 @@ export function FullScreenPlayer() {
                     onClip={onMotionClip}
                   />
                 )}
-                {video && !theater && <VideoSurface className="absolute inset-0" />}
+                {video && !theater && !(showLyrics && lyricStyle === 'celestial') && <VideoSurface className="absolute inset-0" />}
               </div>
             </div>
           </div>
