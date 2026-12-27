@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { getLyricsPlayhead, usePlayer } from '@/state/player';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { usePlayer } from '@/state/player';
 import { FALLBACK_PALETTE, useAlbumPalette } from './albumPalette';
 
 export type GlowGradientMode = 'default' | 'music-sync';
@@ -21,12 +21,12 @@ const STORAGE_KEY = 'wavr:glow-settings-v1';
 export const DEFAULT_GLOW_SETTINGS: GlowSettings = {
   gradientMode: 'music-sync',
   animationMode: 'idle',
-  notch: true,
-  thickness: 3.5,
-  glowBlur: 14,
+  notch: false,
+  thickness: 4,
+  glowBlur: 18,
   overrideColor: false,
-  primaryColor: '#4cc9f0',
-  secondaryColor: '#f72585',
+  primaryColor: '#1976ed',
+  secondaryColor: '#7c3aed',
 };
 
 export function loadGlowSettings(): GlowSettings {
@@ -57,57 +57,52 @@ export function saveGlowSettings(next: GlowSettings): void {
   }
 }
 
-/**
- * Builds one closed SVG border path tracing all four rounded viewport corners
- * and the optional top-center notch cutout using smooth cubic bezier arcs.
- */
-function buildViewportBorderPath(w: number, h: number, inset: number, notch: boolean): string {
-  const l = inset;
-  const r = w - inset;
-  const t = inset;
-  const b = h - inset;
-  const cr = Math.min(20, Math.max(12, Math.min(w, h) * 0.02));
-  const k = 0.5522847498; // circular cubic-bezier handle factor
-  const ck = cr * k;
+const BORDER_MASK: CSSProperties = {
+  WebkitMaskImage: 'linear-gradient(#000 0 0), linear-gradient(#000 0 0)',
+  WebkitMaskOrigin: 'content-box, border-box',
+  WebkitMaskClip: 'content-box, border-box',
+  WebkitMaskComposite: 'xor',
+  maskImage: 'linear-gradient(#000 0 0), linear-gradient(#000 0 0)',
+  maskOrigin: 'content-box, border-box',
+  maskClip: 'content-box, border-box',
+  maskComposite: 'exclude',
+};
 
-  const restOfViewport = [
-    `L ${r - cr} ${t}`,
-    `C ${r - cr + ck} ${t} ${r} ${t + cr - ck} ${r} ${t + cr}`,
-    `L ${r} ${b - cr}`,
-    `C ${r} ${b - cr + ck} ${r - cr + ck} ${b} ${r - cr} ${b}`,
-    `L ${l + cr} ${b}`,
-    `C ${l + cr - ck} ${b} ${l} ${b - cr + ck} ${l} ${b - cr}`,
-    `L ${l} ${t + cr}`,
-    `C ${l} ${t + cr - ck} ${l + cr - ck} ${t} ${l + cr} ${t}`,
-    'Z',
-  ];
-
-  if (!notch || w < 420) {
-    return [`M ${l + cr} ${t}`, ...restOfViewport].join(' ');
-  }
-
-  const nw = Math.min(204, Math.max(132, w * 0.145));
-  const nh = Math.min(34, Math.max(22, h * 0.036));
-  const nr = 12;
-  const nk = nr * k;
-  const cx = w / 2;
-  const nl = cx - nw / 2;
-  const nri = cx + nw / 2;
-
+function buildGlowSpreadBg(p: string, s: string, blur: number): string {
+  const reach = Math.max(36, Math.round(blur * 3.4));
+  const softCorner = Math.max(120, Math.round(blur * 10));
   return [
-    `M ${l + cr} ${t}`,
-    `L ${nl - nr} ${t}`,
-    `C ${nl - nr + nk} ${t} ${nl} ${t + nr - nk} ${nl} ${t + nr}`,
-    `L ${nl} ${t + nh - nr}`,
-    `C ${nl} ${t + nh - nr + nk} ${nl + nr - nk} ${t + nh} ${nl + nr} ${t + nh}`,
-    `L ${nri - nr} ${t + nh}`,
-    `C ${nri - nr + nk} ${t + nh} ${nri} ${t + nh - nr + nk} ${nri} ${t + nh - nr}`,
-    `L ${nri} ${t + nr}`,
-    `C ${nri} ${t + nr - nk} ${nri + nr - nk} ${t} ${nri + nr} ${t}`,
-    ...restOfViewport,
-  ].join(' ');
+    // Seamless corner blooms that merge organically across the edges
+    `radial-gradient(${softCorner}px ${Math.round(softCorner * 0.72)}px at 14% 0%, color-mix(in srgb, ${p} 34%, transparent), transparent 72%)`,
+    `radial-gradient(${softCorner}px ${Math.round(softCorner * 0.72)}px at 86% 100%, color-mix(in srgb, ${s} 32%, transparent), transparent 72%)`,
+    `radial-gradient(${Math.round(softCorner * 0.8)}px ${softCorner}px at 0% 72%, color-mix(in srgb, ${s} 20%, transparent), transparent 74%)`,
+    `radial-gradient(${Math.round(softCorner * 0.8)}px ${softCorner}px at 100% 28%, color-mix(in srgb, ${p} 20%, transparent), transparent 74%)`,
+    // Ultra-smooth feathered inner rim so strip merges seamlessly into the screen
+    `linear-gradient(to bottom, color-mix(in srgb, ${p} 34%, transparent) 0%, color-mix(in srgb, ${p} 10%, transparent) ${Math.round(reach * 0.45)}px, transparent ${reach}px)`,
+    `linear-gradient(to top, color-mix(in srgb, ${s} 32%, transparent) 0%, color-mix(in srgb, ${s} 9%, transparent) ${Math.round(reach * 0.45)}px, transparent ${reach}px)`,
+    `linear-gradient(to right, color-mix(in srgb, ${p} 24%, transparent) 0%, color-mix(in srgb, ${p} 7%, transparent) ${Math.round(reach * 0.42)}px, transparent ${Math.round(reach * 0.92)}px)`,
+    `linear-gradient(to left, color-mix(in srgb, ${s} 24%, transparent) 0%, color-mix(in srgb, ${s} 7%, transparent) ${Math.round(reach * 0.42)}px, transparent ${Math.round(reach * 0.92)}px)`,
+  ].join(', ');
 }
 
+function buildConicArc(p: string, s: string): string {
+  return (
+    `conic-gradient(from 0deg, ` +
+    `rgba(0,0,0,0) 0deg, ` +
+    `${p} 36deg, ` +
+    `color-mix(in srgb, ${p} 78%, white) 68deg, ` +
+    `${s} 106deg, ` +
+    `rgba(0,0,0,0) 152deg, ` +
+    `rgba(0,0,0,0) 360deg)`
+  );
+}
+
+/**
+ * Pure-CSS dual-layer glowing border with silky album-color crossfades:
+ * - Zero JS rAF loop, zero per-frame blur filter stall
+ * - Double-buffered palette layers smoothly crossfade (950ms ease) whenever the track color changes
+ * - Soft feathered radial + linear edge merge spreads cleanly with no harsh cutoff line
+ */
 export function AmbientRimLight({
   enabled,
   settings = DEFAULT_GLOW_SETTINGS,
@@ -121,20 +116,11 @@ export function AmbientRimLight({
     artworkUrl,
     enabled && !settings.overrideColor && settings.gradientMode === 'music-sync',
   );
-  const [vp, setVp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
-  const gradRef = useRef<SVGLinearGradientElement | null>(null);
-  const bloomRef = useRef<SVGPathElement | null>(null);
-  const coreRef = useRef<SVGPathElement | null>(null);
 
-  useEffect(() => {
-    const onResize = () => setVp({ w: window.innerWidth, h: window.innerHeight });
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  const [primary, secondary] = useMemo<[string, string]>(() => {
+  // Stay synced to the current song's artwork even while paused (only white when idle/no cover)
+  const targetColors = useMemo<[string, string]>(() => {
     if (settings.overrideColor) return [settings.primaryColor, settings.secondaryColor];
-    if (settings.gradientMode === 'music-sync' && playing && artworkUrl) {
+    if (settings.gradientMode === 'music-sync' && artworkUrl) {
       return [albumPalette.primaryHex, albumPalette.secondaryHex];
     }
     return [FALLBACK_PALETTE.primaryHex, FALLBACK_PALETTE.secondaryHex];
@@ -143,130 +129,94 @@ export function AmbientRimLight({
     settings.primaryColor,
     settings.secondaryColor,
     settings.gradientMode,
-    playing,
     artworkUrl,
     albumPalette.primaryHex,
     albumPalette.secondaryHex,
   ]);
 
-  const borderPath = useMemo(
-    () => buildViewportBorderPath(vp.w, vp.h, Math.max(3, settings.thickness * 0.65), settings.notch),
-    [vp.w, vp.h, settings.thickness, settings.notch],
-  );
+  // Double-buffer previous & active palette so color changes smoothly crossfade over 950ms
+  const [prevColors, setPrevColors] = useState<[string, string]>(targetColors);
+  const [currColors, setCurrColors] = useState<[string, string]>(targetColors);
+  const [crossfading, setCrossfading] = useState(false);
+  const lastKeyRef = useRef(`${targetColors[0]}|${targetColors[1]}`);
 
-  // Lightweight GPU-friendly single-path gradient rotation & bass/energy pulse
   useEffect(() => {
-    if (!enabled) return;
-    const grad = gradRef.current;
-    const bloom = bloomRef.current;
-    const core = coreRef.current;
-    if (!grad || !bloom || !core) return;
-
-    if (settings.animationMode === 'none') {
-      grad.setAttribute('gradientTransform', 'rotate(25 0.5 0.5)');
-      bloom.style.opacity = '0.58';
-      core.style.opacity = '0.94';
-      return;
-    }
-
-    let raf = 0;
-    let angle = 0;
-    let smoothedEnergy = 0.52;
-    let lastTs = performance.now();
-    let lastGradUpdate = 0;
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-
-      const isSync = settings.gradientMode === 'music-sync' && playing;
-      const playSec = getLyricsPlayhead()?.sec ?? now / 1000;
-      const beat = isSync ? Math.pow((Math.sin(playSec * Math.PI * 2 * 1.95) + 1) * 0.5, 2.0) : 0.25;
-      const swell = (Math.sin(now * 0.0011) + 1) * 0.5;
-      const target = isSync ? 0.55 + beat * 0.35 + swell * 0.1 : 0.42 + swell * 0.18;
-      smoothedEnergy += (target - smoothedEnergy) * 0.14;
-
-      const speedDegPerSec = isSync ? 28 + smoothedEnergy * 24 : 12;
-      angle = (angle + speedDegPerSec * dt) % 360;
-
-      // Throttle SVG gradient matrix updates to ~24fps to slash full-viewport blur repaint cost
-      if (now - lastGradUpdate >= 40) {
-        lastGradUpdate = now;
-        grad.setAttribute('gradientTransform', `rotate(${angle.toFixed(1)} 0.5 0.5)`);
-      }
-      bloom.style.opacity = Math.min(1, 0.45 + smoothedEnergy * 0.55).toFixed(3);
-      core.style.opacity = Math.min(1, 0.72 + smoothedEnergy * 0.28).toFixed(3);
-      raf = requestAnimationFrame(tick);
-    };
-
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [enabled, settings.animationMode, settings.gradientMode, playing, vp.w, vp.h]);
+    const key = `${targetColors[0]}|${targetColors[1]}`;
+    if (key === lastKeyRef.current) return;
+    lastKeyRef.current = key;
+    setPrevColors(currColors);
+    setCurrColors(targetColors);
+    setCrossfading(true);
+    const id = window.setTimeout(() => setCrossfading(false), 1000);
+    return () => window.clearTimeout(id);
+  }, [targetColors, currColors]);
 
   if (!enabled) return null;
 
+  const isAnimating = settings.animationMode !== 'none';
+  const duration = playing && settings.gradientMode === 'music-sync' ? '4.8s' : '8.5s';
+
+  const makeRotorStyle = (p: string, s: string): CSSProperties => ({
+    backgroundImage: buildConicArc(p, s),
+    backgroundRepeat: 'no-repeat',
+    animation: isAnimating ? `lumn-spin ${duration} linear infinite` : 'none',
+    transform: isAnimating ? undefined : 'translate(-50%, -50%) rotate(40deg)',
+  });
+
+  const [p, s] = currColors;
+  const [pp, ps] = prevColors;
+
   return (
-    <svg
+    <div
       aria-hidden="true"
-      width={vp.w}
-      height={vp.h}
-      viewBox={`0 0 ${vp.w} ${vp.h}`}
-      className="pointer-events-none fixed inset-0 z-12 overflow-visible"
+      className="pointer-events-none fixed inset-[-2px] z-12 overflow-hidden rounded-[10px]"
     >
-      <defs>
-        <linearGradient
-          ref={gradRef}
-          id="wavr-lumn-grad"
-          gradientUnits="objectBoundingBox"
-          spreadMethod="reflect"
-          x1="0"
-          y1="0"
-          x2="1"
-          y2="1"
-        >
-          <stop offset="0%" stopColor={primary} />
-          <stop offset="28%" stopColor="#ffffff" stopOpacity="0.95" />
-          <stop offset="56%" stopColor={secondary} />
-          <stop offset="82%" stopColor="#ffffff" stopOpacity="0.9" />
-          <stop offset="100%" stopColor={primary} />
-        </linearGradient>
-      </defs>
-
-      {/* Soft atmospheric outer edge stroke (no extra full-viewport blur pass!) */}
-      <path
-        d={borderPath}
-        fill="none"
-        stroke="url(#wavr-lumn-grad)"
-        strokeWidth={settings.thickness * 6}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        style={{ opacity: 0.14 }}
+      {/* Subtle resting hairline bezel */}
+      <div
+        className="absolute inset-0 rounded-[10px] transition-shadow duration-700"
+        style={{
+          boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${p} 24%, rgba(255,255,255,0.08))`,
+        }}
       />
 
-      {/* Single GPU-friendly blurred neon halo layer */}
-      <path
-        ref={bloomRef}
-        d={borderPath}
-        fill="none"
-        stroke="url(#wavr-lumn-grad)"
-        strokeWidth={settings.thickness * 3.2}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        style={{ filter: `blur(${Math.round(settings.glowBlur * 0.85)}px)`, opacity: 0.65, willChange: 'opacity' }}
+      {/* Previous palette glow layer (smoothly fades out during track transitions) */}
+      {crossfading && (
+        <div
+          className="absolute inset-0 opacity-0 transition-opacity duration-950 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{ background: buildGlowSpreadBg(pp, ps, settings.glowBlur) }}
+        />
+      )}
+
+      {/* Active premium merged edge spread (zero per-frame blur filter, smooth bass pulse) */}
+      <div
+        key={`glow-${p}-${s}`}
+        className={`absolute inset-0 transition-opacity duration-950 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isAnimating && playing && settings.gradientMode === 'music-sync'
+            ? 'animate-[lumn-bass-pulse_2.1s_ease-in-out_infinite]'
+            : ''
+        }`}
+        style={{
+          opacity: playing ? 0.92 : 0.54,
+          background: buildGlowSpreadBg(p, s, settings.glowBlur),
+          willChange: 'opacity',
+        }}
       />
 
-      {/* Crisp luminous continuous edge light tube */}
-      <path
-        ref={coreRef}
-        d={borderPath}
-        fill="none"
-        stroke="url(#wavr-lumn-grad)"
-        strokeWidth={settings.thickness}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        style={{ opacity: 0.96 }}
-      />
-    </svg>
+      {/* Crisp sharp rounded rotating border strip */}
+      <div
+        className="absolute inset-0 overflow-hidden rounded-[10px]"
+        style={{
+          ...BORDER_MASK,
+          padding: `${settings.thickness}px`,
+          opacity: playing ? 0.98 : 0.72,
+        }}
+      >
+        <div
+          className="absolute top-1/2 left-1/2 size-[125vmax] will-change-transform"
+          style={makeRotorStyle(p, s)}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -322,17 +272,6 @@ export function GlowSettingsPopover({
           </button>
         </div>
       </div>
-
-      {/* Notch toggle */}
-      <label className="mb-3 flex cursor-pointer items-center justify-between text-[11.5px] text-white/82">
-        <span>Notch compatibility</span>
-        <input
-          type="checkbox"
-          checked={settings.notch}
-          onChange={(e) => update('notch', e.target.checked)}
-          className="size-3.5 accent-white"
-        />
-      </label>
 
       {/* Thickness slider */}
       <div className="mb-2.5">

@@ -901,12 +901,17 @@ export function FullScreenPlayer() {
       />
       <MeshBackdrop
         artworkUrl={nowPlaying.artworkUrl}
-        playing={playing && !theater}
-        active={settled && !theater}
-        paused={isClosing}
+        playing={playing && !theater && !(showLyrics && lyricStyle === 'celestial')}
+        active={settled && !theater && !(showLyrics && lyricStyle === 'celestial')}
+        paused={isClosing || (showLyrics && lyricStyle === 'celestial')}
         variant={fullScreenTheme}
       />
-      {theater && (
+      {showLyrics && lyricStyle === 'celestial' && video && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden bg-black">
+          <VideoSurface fit="cover" className="size-full scale-105 blur-[18px] brightness-[0.62]" />
+        </div>
+      )}
+      {theater && !(showLyrics && lyricStyle === 'celestial') && (
         <div className="pointer-events-none absolute inset-0 animate-fade-in bg-black">
           <VideoSurface fit="contain" className="size-full" />
         </div>
@@ -1036,10 +1041,10 @@ export function FullScreenPlayer() {
       {/* In Celestial mode with lyrics open, keep the artwork centered cleanly while the constellation spreads across the entire screen. */}
       <div
         className={
-          theater
-            ? `absolute inset-x-0 bottom-0 flex justify-center bg-[linear-gradient(to_top,rgb(0_0_0/0.72),rgb(0_0_0/0.35)_55%,transparent)] px-6 pt-32 pb-16 transition-[opacity,padding] duration-300 ease-panel${hidden}`
-            : showLyrics && lyricStyle === 'celestial' && !video
-              ? 'relative flex h-full w-full items-center justify-center px-6 py-16'
+          showLyrics && lyricStyle === 'celestial'
+            ? 'relative flex h-full w-full items-center justify-center px-6 py-16'
+            : theater
+              ? `absolute inset-x-0 bottom-0 flex justify-center bg-[linear-gradient(to_top,rgb(0_0_0/0.72),rgb(0_0_0/0.35)_55%,transparent)] px-6 pt-32 pb-16 transition-[opacity,padding] duration-300 ease-panel${hidden}`
               : videoLyricsOpen
                 ? 'grid h-full grid-cols-[min(76vw,980px)] grid-rows-[auto_minmax(0,1fr)] items-stretch justify-center gap-y-3 px-6 pt-12 pb-14 max-md:grid-cols-[minmax(0,1fr)]'
                 : `grid h-full items-center justify-center gap-x-[clamp(48px,7vw,144px)] px-[clamp(24px,9vw,144px)] py-16 max-md:px-6 max-md:pb-18 ${
@@ -1057,7 +1062,7 @@ export function FullScreenPlayer() {
         <section
           ref={playerColRef}
           className={
-            showLyrics && lyricStyle === 'celestial' && !video
+            showLyrics && lyricStyle === 'celestial'
               ? 'group/celestial-cover relative z-1 flex w-[min(360px,78vw)] min-w-0 flex-col opacity-0 transition-opacity duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] hover:opacity-100 focus-within:opacity-100'
               : theater
                 ? 'flex w-[min(720px,100%)] min-w-0 flex-col'
@@ -1067,7 +1072,7 @@ export function FullScreenPlayer() {
           }
           aria-label="Player"
         >
-          {showLyrics && lyricStyle === 'celestial' && !video && (
+          {showLyrics && lyricStyle === 'celestial' && (
             <div
               aria-hidden="true"
               className="pointer-events-none fixed inset-0 z-[-1] bg-black/42 opacity-0 transition-opacity duration-350 group-hover/celestial-cover:opacity-100"
@@ -1237,7 +1242,7 @@ export function FullScreenPlayer() {
           <section
             data-fs-column
             className={
-              lyricStyle === 'celestial' && !video
+              lyricStyle === 'celestial'
                 ? 'pointer-events-none fixed inset-0 z-10'
                 : `relative z-10 flex min-h-0 self-stretch [contain:layout_style] ${
                     video ? 'w-full justify-center' : 'md:pl-6'

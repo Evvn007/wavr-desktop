@@ -56,7 +56,7 @@ interface TrailNode {
 }
 
 const MAX_CONSTELLATION_NODES = 10;
-const EXIT_FADE_MS = 720;
+const EXIT_FADE_MS = 1100;
 
 function easeInOutCubic(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -263,9 +263,10 @@ function CelestialStage({
     let lastTs = performance.now();
 
     const resize = () => {
-      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       const w = window.innerWidth;
       const h = window.innerHeight;
+      // Cap DPR to 1.0 on 1080p+ displays to slash GPU fillrate by 2.25x & stop random stutter
+      const dpr = w * h > 1_500_000 ? 1 : Math.min(1.5, window.devicePixelRatio || 1);
       canvas.width = Math.max(1, Math.floor(w * dpr));
       canvas.height = Math.max(1, Math.floor(h * dpr));
       canvas.style.width = `${w}px`;
@@ -276,6 +277,10 @@ function CelestialStage({
     window.addEventListener('resize', resize);
 
     const render = (now: number) => {
+      if (document.hidden) {
+        raf = requestAnimationFrame(render);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
       const w = window.innerWidth;
@@ -347,41 +352,54 @@ function CelestialStage({
         haloCacheRef.current = halo;
       }
 
-      // 2. Batched unbroken sequential line + pre-computed cross-link triangles (minimal GPU draw calls!)
+      // 2. Batched unbroken sequential line + pre-computed cross-links with smooth exit fade
+      const exitAlphaOf = (n: TrailNode) => {
+        if (n.exitingAt === null) return 1;
+        const t = Math.min(1, Math.max(0, (now - n.exitingAt) / EXIT_FADE_MS));
+        return 1 - easeInOutCubic(t);
+      };
+
       ctx.lineCap = 'round';
-      ctx.beginPath();
       for (let i = 0; i < headIdx - 1; i++) {
         const a = nodes[i]!;
         const b = nodes[i + 1]!;
-        ctx.moveTo(a.x * w, a.y * h);
-        ctx.lineTo(b.x * w, b.y * h);
+        const ex = Math.min(exitAlphaOf(a), exitAlphaOf(b));
+        if (ex <= 0.01) continue;
+        ctx.strokeStyle = `rgba(255,255,255,${(0.42 * ex).toFixed(3)})`;
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(a.x * w, a.y * h - (1 - exitAlphaOf(a)) * 14);
+        ctx.lineTo(b.x * w, b.y * h - (1 - exitAlphaOf(b)) * 14);
+        ctx.stroke();
       }
-      ctx.strokeStyle = 'rgba(255,255,255,0.42)';
-      ctx.lineWidth = 1.15;
-      ctx.stroke();
 
-      // Single batched stroke for all pre-computed cross-link lines
-      ctx.beginPath();
+      // Cross-link lines dissolving smoothly alongside their dots
       for (let i = 1; i <= headIdx; i++) {
         const node = nodes[i]!;
         if (!node.links.length) continue;
+        const exB = exitAlphaOf(node);
+        if (exB <= 0.01) continue;
         const bx = i === headIdx ? curX * w : node.x * w;
-        const by = i === headIdx ? curY * h : node.y * h;
+        const by = (i === headIdx ? curY * h : node.y * h) - (1 - exB) * 14;
         for (let k = 0; k < node.links.length; k++) {
           const lid = node.links[k]!;
           for (let m = 0; m < i; m++) {
             const other = nodes[m]!;
             if (other.id === lid) {
-              ctx.moveTo(other.x * w, other.y * h);
+              const exA = exitAlphaOf(other);
+              const ex = Math.min(exA, exB);
+              if (ex <= 0.01) break;
+              ctx.strokeStyle = `rgba(255,255,255,${(0.22 * ex).toFixed(3)})`;
+              ctx.lineWidth = 0.85;
+              ctx.beginPath();
+              ctx.moveTo(other.x * w, other.y * h - (1 - exA) * 14);
               ctx.lineTo(bx, by);
+              ctx.stroke();
               break;
             }
           }
         }
       }
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 0.85;
-      ctx.stroke();
 
       // Active glowing layered beam to gliding reticle (zero shadowBlur lag!)
       if (headIdx > 0) {
@@ -418,11 +436,11 @@ function CelestialStage({
         const node = nodes[i]!;
         const age = headIdx - i;
         const shapeDim = node.shapeId === head.shapeId ? 1 : 0.34;
-        const exitFactor = node.exitingAt === null ? 1 : Math.max(0, 1 - (now - node.exitingAt) / EXIT_FADE_MS);
+        const exitFactor = exitAlphaOf(node);
         const alpha = Math.max(0.18, 0.92 - age * 0.075) * shapeDim * exitFactor;
         const nx = node.x * w;
-        const ny = node.y * h;
-        const dotScale = 0.55 + 0.45 * exitFactor;
+        const ny = node.y * h - (1 - exitFactor) * 14;
+        const dotScale = 0.35 + 0.65 * exitFactor;
 
         if (age <= 3 && exitFactor > 0.2) {
           ctx.globalAlpha = alpha * 0.72;
@@ -536,29 +554,36 @@ function CelestialStage({
       const cacheKey = `${head.id}|${fontSize}|${pal.primaryHex}`;
       let wc = wordCacheRef.current;
       if (!wc || wc.key !== cacheKey) {
+        // Pre-allocate once at generous size so off.width NEVER reallocates mid-song!
         const off = wc?.canvas ?? document.createElement('canvas');
+        if (off.width < 640) off.width = 640;
+        if (off.height < 140) off.height = 140;
         const octx = wc?.ctx ?? off.getContext('2d');
         if (octx) {
-          const pad = 32;
+          const pad = 28;
           const fontStr = `700 ${fontSize}px 'wavr SF Pro Display', 'SF Pro Display', 'DM Sans', sans-serif`;
-          octx.font = fontStr;
-          if ('letterSpacing' in octx) octx.letterSpacing = '-0.025em';
-          const tw = Math.ceil(octx.measureText(head.text).width);
-          const cw = Math.max(1, tw + pad * 2);
-          const ch = Math.max(1, fontSize + pad * 2);
-          if (off.width < cw) off.width = cw;
-          if (off.height < ch) off.height = ch;
           octx.clearRect(0, 0, off.width, off.height);
           octx.font = fontStr;
           if ('letterSpacing' in octx) octx.letterSpacing = '-0.025em';
+          const tw = Math.ceil(octx.measureText(head.text).width);
+          const cw = Math.min(off.width, Math.max(1, tw + pad * 2));
+          const ch = Math.min(off.height, Math.max(1, fontSize + pad * 2));
           octx.textAlign = 'center';
           octx.textBaseline = 'top';
-          octx.shadowColor = `rgba(${pRgb}, 0.88)`;
-          octx.shadowBlur = 18;
+          // Fast zero-shadowBlur layered letter glow (eliminates pause->resume 18ms stalls!)
+          octx.globalAlpha = 0.18;
+          octx.fillStyle = pal.primaryHex;
+          octx.fillText(head.text, cw / 2 - 2, pad);
+          octx.fillText(head.text, cw / 2 + 2, pad);
+          octx.fillText(head.text, cw / 2, pad - 2);
+          octx.fillText(head.text, cw / 2, pad + 2);
+          octx.globalAlpha = 0.28;
+          octx.fillText(head.text, cw / 2 - 1, pad);
+          octx.fillText(head.text, cw / 2 + 1, pad);
+          octx.globalAlpha = 1;
           octx.fillStyle = pal.primaryHex;
           octx.fillText(head.text, cw / 2, pad);
-          octx.shadowBlur = 0;
-          octx.globalAlpha = 0.45;
+          octx.globalAlpha = 0.42;
           octx.fillStyle = '#ffffff';
           octx.fillText(head.text, cw / 2, pad);
           octx.globalAlpha = 1;
@@ -572,11 +597,11 @@ function CelestialStage({
         if (wordT < 0.99) {
           const spread = (1 - wordT) * 5;
           ctx.globalAlpha = (1 - wordT) * 0.28;
-          ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, clampedX - wc.w / 2 - spread, textY - 32, wc.w, wc.h);
-          ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, clampedX - wc.w / 2 + spread, textY - 32, wc.w, wc.h);
+          ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, clampedX - wc.w / 2 - spread, textY - 28, wc.w, wc.h);
+          ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, clampedX - wc.w / 2 + spread, textY - 28, wc.w, wc.h);
         }
         ctx.globalAlpha = wordT;
-        ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, clampedX - wc.w / 2, textY - 32, wc.w, wc.h);
+        ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, clampedX - wc.w / 2, textY - 28, wc.w, wc.h);
         ctx.globalAlpha = 1;
       }
 
@@ -590,12 +615,63 @@ function CelestialStage({
     };
   }, []);
 
+  const [ready, setReady] = useState(false);
+
+  // Fast pre-warm on track switch / Celestial mount: load display font + halo sprite
+  // + first 2 lines before fading smoothly in so the first words never stutter.
+  useEffect(() => {
+    let cancelled = false;
+    setReady(false);
+    const start = performance.now();
+
+    const finish = () => {
+      if (cancelled) return;
+      const elapsed = performance.now() - start;
+      const wait = Math.max(0, 260 - elapsed);
+      window.setTimeout(() => {
+        if (!cancelled) setReady(true);
+      }, wait);
+    };
+
+    const tasks: Promise<unknown>[] = [];
+    if (document.fonts && typeof document.fonts.load === 'function') {
+      tasks.push(document.fonts.load("700 42px 'wavr SF Pro Display'").catch(() => {}));
+      tasks.push(document.fonts.load("500 14px 'wavr SF Pro Display'").catch(() => {}));
+    }
+
+    // Hard 450ms cap so Celestial always opens fast
+    const timeout = new Promise<void>((r) => window.setTimeout(r, 450));
+    void Promise.race([Promise.all(tasks), timeout]).then(finish);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [trackKey]);
+
   return (
-    <canvas
-      ref={canvasRef}
-      className="fixed inset-0 z-10 pointer-events-none select-none"
-      aria-hidden="true"
-    />
+    <>
+      {!ready && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-10 flex flex-col items-center justify-center gap-3 pointer-events-none select-none transition-opacity duration-250"
+        >
+          <span className="relative flex size-10 items-center justify-center">
+            <span className="absolute inset-0 rounded-full border border-white/25 border-t-white/90 animate-spin" />
+            <span className="size-2 rounded-full bg-white shadow-[0_0_12px_rgba(255,255,255,0.9)]" />
+          </span>
+          <span className="text-[11px] font-medium tracking-[0.06em] text-white/55 uppercase">
+            Preparing
+          </span>
+        </div>
+      )}
+      <canvas
+        ref={canvasRef}
+        className={`fixed inset-0 z-10 pointer-events-none select-none transition-opacity duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          ready ? 'opacity-100' : 'opacity-0'
+        }`}
+        aria-hidden="true"
+      />
+    </>
   );
 }
 

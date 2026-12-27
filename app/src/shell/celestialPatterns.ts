@@ -1,38 +1,33 @@
 export type CelestialPatternId =
-  | 'hollow-heart'
+  | 'heart'
+  | 'half-heart'
   | 'crescent-moon'
   | 'crown'
   | 'butterfly'
-  | 'infinity'
-  | 'rose'
-  | 'helix'
   | 'saturn'
-  | 'hourglass'
-  | 'lightning'
-  | 'nested-triangles';
+  | 'shooting-star'
+  | 'star-spark';
 
 export const CELESTIAL_PATTERNS: readonly CelestialPatternId[] = [
-  'hollow-heart',
+  'heart',
+  'half-heart',
   'crescent-moon',
   'crown',
   'butterfly',
-  'infinity',
-  'rose',
-  'helix',
   'saturn',
-  'hourglass',
-  'lightning',
-  'nested-triangles',
+  'shooting-star',
+  'star-spark',
 ];
 
 /**
  * Returns the exact normalized viewport coordinate (x ∈ [0.14..0.86], y ∈ [0.2..0.8])
- * for the `step`-th lyric star dot so the dots connect dot-to-dot into the shape!
+ * for the `step`-th lyric star dot so the dots connect dot-to-dot into clean,
+ * aesthetic night-sky shapes that match the music vibe (zero mathy diagrams).
  */
 export function getPatternDot(
   pattern: CelestialPatternId,
   step: number,
-  timeSec: number,
+  _timeSec: number,
 ): { x: number; y: number; pointsInShape: number } {
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
   let x = 0.5;
@@ -40,7 +35,7 @@ export function getPatternDot(
   let pointsInShape = 10;
 
   switch (pattern) {
-    case 'hollow-heart': {
+    case 'heart': {
       pointsInShape = 12;
       const t = ((step % pointsInShape) / pointsInShape) * Math.PI * 2;
       const hx = 16 * Math.pow(Math.sin(t), 3);
@@ -50,10 +45,25 @@ export function getPatternDot(
       break;
     }
 
+    case 'half-heart': {
+      // Soft half-heart curve sweeping gracefully from top center down to the tip
+      const pts: [number, number][] = [
+        [0.48, 0.34],
+        [0.36, 0.24],
+        [0.24, 0.32],
+        [0.22, 0.48],
+        [0.3, 0.62],
+        [0.42, 0.72],
+        [0.52, 0.78],
+      ];
+      pointsInShape = pts.length;
+      [x, y] = pts[step % pts.length]!;
+      break;
+    }
+
     case 'crescent-moon': {
       pointsInShape = 10;
       const idx = step % pointsInShape;
-      // First 6 dots trace the outer thick arc, next 4 return along the inner arc
       if (idx < 6) {
         const a = -Math.PI * 0.65 + (idx / 5) * Math.PI * 1.3;
         x = 0.5 + Math.cos(a) * 0.22;
@@ -84,7 +94,6 @@ export function getPatternDot(
     }
 
     case 'butterfly': {
-      // Alternates left & right symmetric wing loops
       const pts: [number, number][] = [
         [0.5, 0.52],
         [0.32, 0.24],
@@ -102,37 +111,7 @@ export function getPatternDot(
       break;
     }
 
-    case 'infinity': {
-      pointsInShape = 12;
-      const t = ((step % pointsInShape) / pointsInShape) * Math.PI * 2;
-      const denom = 1 + Math.sin(t) * Math.sin(t);
-      const a = 0.34;
-      x = 0.5 + (a * Math.cos(t)) / denom;
-      y = 0.5 + (a * Math.sin(t) * Math.cos(t)) / denom;
-      break;
-    }
-
-    case 'rose': {
-      pointsInShape = 12;
-      const t = ((step % pointsInShape) / pointsInShape) * Math.PI * 2;
-      const r = 0.27 * (0.45 + 0.55 * Math.abs(Math.cos(3 * t)));
-      x = 0.5 + Math.cos(t + timeSec * 0.08) * r * 1.1;
-      y = 0.5 + Math.sin(t + timeSec * 0.08) * r;
-      break;
-    }
-
-    case 'helix': {
-      pointsInShape = 12;
-      const idx = step % pointsInShape;
-      const u = idx / (pointsInShape - 1);
-      const strand = idx % 2 === 0 ? 1 : -1;
-      x = 0.16 + u * 0.68;
-      y = 0.5 + strand * Math.sin(u * Math.PI * 2.5) * 0.22;
-      break;
-    }
-
     case 'saturn': {
-      // First 8 trace tilted elliptical ring, last 4 trace central glowing planet
       const pts: [number, number][] = [
         [0.18, 0.56],
         [0.3, 0.42],
@@ -142,53 +121,40 @@ export function getPatternDot(
         [0.7, 0.58],
         [0.5, 0.66],
         [0.3, 0.64],
-        [0.44, 0.44],
-        [0.56, 0.44],
-        [0.56, 0.56],
-        [0.44, 0.56],
       ];
       pointsInShape = pts.length;
       [x, y] = pts[step % pts.length]!;
       break;
     }
 
-    case 'hourglass': {
+    case 'shooting-star': {
+      // Sweeping diagonal tail soaring toward a glowing bright star point
       const pts: [number, number][] = [
-        [0.32, 0.24],
-        [0.68, 0.24],
-        [0.5, 0.5],
-        [0.32, 0.76],
-        [0.68, 0.76],
-        [0.5, 0.5],
+        [0.16, 0.7],
+        [0.28, 0.63],
+        [0.4, 0.55],
+        [0.52, 0.46],
+        [0.64, 0.37],
+        [0.76, 0.28],
+        [0.82, 0.24],
       ];
       pointsInShape = pts.length;
       [x, y] = pts[step % pts.length]!;
       break;
     }
 
-    case 'lightning': {
+    case 'star-spark': {
       const pts: [number, number][] = [
-        [0.56, 0.2],
-        [0.36, 0.48],
-        [0.54, 0.48],
-        [0.42, 0.8],
-        [0.66, 0.46],
-        [0.48, 0.46],
-      ];
-      pointsInShape = pts.length;
-      [x, y] = pts[step % pts.length]!;
-      break;
-    }
-
-    case 'nested-triangles': {
-      const pts: [number, number][] = [
-        [0.5, 0.22],
-        [0.72, 0.64],
-        [0.28, 0.64],
-        [0.5, 0.22],
-        [0.28, 0.36],
-        [0.72, 0.36],
-        [0.5, 0.78],
+        [0.5, 0.2],
+        [0.59, 0.42],
+        [0.8, 0.44],
+        [0.63, 0.58],
+        [0.69, 0.78],
+        [0.5, 0.66],
+        [0.31, 0.78],
+        [0.37, 0.58],
+        [0.2, 0.44],
+        [0.41, 0.42],
       ];
       pointsInShape = pts.length;
       [x, y] = pts[step % pts.length]!;

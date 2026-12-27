@@ -133,7 +133,7 @@ export const MIRROR_RULES = {
   adEndGraceMs: 600,
   /** A shell that has loaded but never reported a DRM verdict is re-probed, then rebuilt. */
   drmProbeWaitMs: 6_000,
-  shellStaleMs: 20_000,
+  shellStaleMs: 120_000,
   landDeadlineMs: 60_000,
   /** A failed DRM probe may be retried (fresh window) after this long, and always on the next track. */
   drmRetryCooldownMs: 30_000,
@@ -150,9 +150,9 @@ export const MIRROR_RULES = {
   /** Page forced heartbeat is ~10 s; no state for this long = the page (or its bridge) is not reporting. */
   pageStaleMs: 25_000,
   /** Stale this long while wanted playing: rebuild the hidden window instead of trusting last-known state. */
-  pageStaleRebuildMs: 35_000,
+  pageStaleRebuildMs: 120_000,
   /** Main-process watchdog cadence, independent of the renderer tick and page reports. */
-  watchdogMs: 5_000,
+  watchdogMs: 15_000,
   /** Cap for escalating 429 waits (8/16/32/60 s), however long Spotify asks for. */
   rateLimitMaxWaitMs: 60_000,
 } as const;
@@ -795,9 +795,8 @@ function ensureWindow(): BrowserWindow {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      // A hidden window must not be throttled like a background tab, and
-      // its media must start without a tap; it is muted instead.
-      backgroundThrottling: false,
+      // Throttle non-critical background timers to cut CPU spikes while keeping media alive.
+      backgroundThrottling: true,
       autoplayPolicy: 'no-user-gesture-required',
       // Widevine CDM (castlabs Electron fork; main.ts awaits its
       // components.whenReady() before creating windows).
@@ -807,9 +806,7 @@ function ensureWindow(): BrowserWindow {
   // Inaudible first, before any page media can start: the whole
   // webContents is muted, not just the elements the page script caps.
   win.webContents.setAudioMuted(true);
-  // Belt and braces with webPreferences + main.ts's switches: a never-shown
-  // window is exactly what Chromium background-throttles (timers, media).
-  win.webContents.setBackgroundThrottling(false);
+  win.webContents.setBackgroundThrottling(true);
   win.webContents.on('media-started-playing', () => win?.webContents.setAudioMuted(true));
   // Nothing in the hidden page opens windows or leaves Spotify.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -1517,7 +1514,7 @@ function watchdogTick(): void {
   if (!enabled) return;
   if (win && !win.isDestroyed()) {
     win.webContents.setAudioMuted(true);
-    win.webContents.setBackgroundThrottling(false);
+    win.webContents.setBackgroundThrottling(true);
   }
   const at = now();
   if (!wantUri || !wantPlaying) {
