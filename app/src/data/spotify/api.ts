@@ -155,9 +155,18 @@ export function matchToYouTube(track: SpotifyTrack): Promise<Track | null> {
       durationSec: track.durationMs > 0 ? Math.round(track.durationMs / 1000) : null,
       album: track.album,
     };
-    const shapes = [...new Set([[track.title, track.artist].filter((s) => s.trim()).join(' '), ...queries(target)])]
+    const firstArtist = track.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim() ?? '';
+    const shortTitle = track.title.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    const shapes = [
+      ...new Set([
+        [track.title, track.artist].filter((s) => s.trim()).join(' '),
+        ...queries(target),
+        [track.title, firstArtist].filter(Boolean).join(' '),
+        [shortTitle, firstArtist].filter(Boolean).join(' '),
+      ]),
+    ]
       .filter(Boolean)
-      .slice(0, 2);
+      .slice(0, 4);
     let found: Track | null = null;
     let sawError = false;
     for (const query of shapes) {

@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { displayWords, endMs as lyricEndMs, type LyricLine } from '@/lyrics/model';
 import { adjustedLyricsPositionMs, useLyricsSettings } from '@/lyrics/settings';
 import { useLyrics } from '@/lyrics/useLyrics';
 import { getAudioOutputDelaySec, getLyricsPlayhead, usePlayer } from '@/state/player';
 
-export type VerciLyricStyle = 'classic' | 'cinema' | 'code' | 'aurora';
+export type VerciLyricStyle = 'classic' | 'cinema' | 'code' | 'aurora' | 'chat';
 
 interface ActiveSlice {
   index: number;
@@ -38,8 +38,8 @@ function sliceAt(lines: readonly LyricLine[], positionMs: number): ActiveSlice {
 }
 
 /**
- * Experimental Verci / Novastarr inspired kinetic animated lyrics overlay.
- * Synced directly to wavr's audio clock & user lyric offset.
+ * Verci / Novastarr inspired kinetic animated lyrics overlay.
+ * Smart 45ms sampler re-renders only when the active line, word, or character changes.
  */
 export function VerciLyricsOverlay({
   style,
@@ -53,19 +53,38 @@ export function VerciLyricsOverlay({
   const seek = usePlayer((s) => s.seek);
   const lines = useMemo(() => (data?.synced ? data.lines : []), [data]);
   const [posMs, setPosMs] = useState(0);
+  const lastKeyRef = useRef('');
 
   useEffect(() => {
     if (!lines.length || paused) return;
-    let raf = 0;
-    const tick = () => {
+    lastKeyRef.current = '';
+    const sample = () => {
       const ph = getLyricsPlayhead();
       const audibleSec = Math.max(0, (ph?.sec ?? 0) - getAudioOutputDelaySec());
-      setPosMs(adjustedLyricsPositionMs(Math.round(audibleSec * 1000), offsetMs));
-      raf = requestAnimationFrame(tick);
+      const ms = adjustedLyricsPositionMs(Math.round(audibleSec * 1000), offsetMs);
+      const s = sliceAt(lines, ms);
+      let key: string;
+      if (style === 'code') {
+        const len = s.current?.text.trim().length ?? 0;
+        const chars = Math.max(1, Math.round(len * Math.min(1, s.progress * 1.35 + 0.08)));
+        key = `${s.index}:${chars}`;
+      } else {
+        const words = s.current ? displayWords(s.current, s.next?.timeMs ?? null) : [];
+        let wIdx = -1;
+        for (let i = 0; i < words.length; i++) {
+          if (ms >= words[i]!.startMs) wIdx = i;
+        }
+        key = `${s.index}:${wIdx}`;
+      }
+      if (key !== lastKeyRef.current) {
+        lastKeyRef.current = key;
+        setPosMs(ms);
+      }
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [lines, offsetMs, paused]);
+    sample();
+    const id = window.setInterval(sample, 45);
+    return () => window.clearInterval(id);
+  }, [lines, offsetMs, paused, style]);
 
   const slice = useMemo(() => sliceAt(lines, posMs), [lines, posMs]);
 
@@ -85,36 +104,82 @@ export function VerciLyricsOverlay({
   }
 
   const currentText = slice.current?.text.trim() || '♪';
-  const words = slice.current
-    ? displayWords(slice.current, slice.next?.timeMs ?? null)
-    : [];
+  const words = slice.current ? displayWords(slice.current, slice.next?.timeMs ?? null) : [];
+  const maskClass = '[mask-image:linear-gradient(180deg,transparent_0%,#000_12%,#000_88%,transparent_100%)]';
 
   if (style === 'code') {
     const chars = Math.max(1, Math.round(currentText.length * Math.min(1, slice.progress * 1.35 + 0.08)));
     const typed = currentText.slice(0, chars);
     return (
-      <div className="flex h-full flex-col justify-center gap-5 px-2 font-mono select-none">
+      <div className={`flex h-full flex-col justify-center gap-5 px-2 font-mono select-none ${maskClass}`}>
         {slice.prev?.text.trim() && (
-          <div className="truncate text-[14px] text-white/25 transition-all duration-300">
-            <span className="mr-2 text-white/20">01</span>
+          <div className="truncate text-[13.5px] text-white/24 transition-opacity duration-300">
+            <span className="mr-2.5 text-white/18">{String(Math.max(1, slice.index)).padStart(2, '0')}</span>
             {slice.prev.text}
           </div>
         )}
         <div
           key={slice.index}
-          className="animate-[verci-code-in_260ms_cubic-bezier(0.22,1,0.36,1)_both] text-[clamp(22px,2.8vw,34px)] leading-[1.35] font-semibold tracking-[-0.02em] text-white"
+          className="animate-[verci-code-in_240ms_cubic-bezier(0.22,1,0.36,1)_both] text-[clamp(22px,2.8vw,34px)] leading-[1.36] font-semibold tracking-[-0.02em] text-white"
         >
-          <span className="mr-3 text-[15px] font-normal text-white/38">›</span>
+          <span className="mr-3 text-[15px] font-normal text-white/36">›</span>
           <span>{typed}</span>
-          <span className="ml-1 inline-block h-[1.05em] w-[3px] translate-y-[0.14em] animate-pulse rounded-full bg-white shadow-[0_0_12px_rgba(255,255,255,0.85)]" />
+          <span className="ml-1 inline-block h-[1.02em] w-[2.5px] translate-y-[0.14em] animate-pulse rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.8)]" />
         </div>
         {slice.next && (
           <button
             type="button"
             onClick={() => seek(Math.max(0, slice.next!.timeMs / 1000))}
-            className="cursor-pointer truncate text-left text-[15px] text-white/38 transition-colors hover:text-white/65"
+            className="cursor-pointer truncate text-left text-[14.5px] text-white/36 transition-colors duration-200 hover:text-white/68"
           >
-            <span className="mr-2 text-white/22">//</span>
+            <span className="mr-2.5 text-white/20">//</span>
+            {slice.next.text}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (style === 'chat') {
+    const tokens = words.length
+      ? words.map((w) => ({ text: w.text, active: slice.positionMs >= w.startMs }))
+      : currentText
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((text, i, all) => ({
+            text,
+            active: slice.progress * all.length >= i - 0.15,
+          }));
+    return (
+      <div className={`flex h-full flex-col justify-center gap-3.5 px-2 select-none ${maskClass}`}>
+        {slice.prev?.text.trim() && (
+          <div className="max-w-[82%] self-start rounded-[20px] rounded-bl-[6px] bg-white/[0.08] px-4 py-2.5 text-[15px] leading-snug text-white/46 backdrop-blur-xl transition-opacity duration-300">
+            {slice.prev.text}
+          </div>
+        )}
+        <div
+          key={slice.index}
+          className="animate-[verci-chat-in_280ms_cubic-bezier(0.22,1,0.36,1)_both] max-w-[88%] self-end rounded-[22px] rounded-br-[6px] bg-white/94 px-5 py-3.5 text-[clamp(17px,2.1vw,24px)] leading-[1.32] font-semibold tracking-[-0.015em] text-[#09090b] shadow-[0_12px_32px_rgba(0,0,0,0.28)]"
+        >
+          {tokens.map((tok, i) => (
+            <span
+              key={`${slice.index}-${i}`}
+              className={`mr-[0.26em] inline-block transition-[opacity,filter,transform] duration-280 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                tok.active
+                  ? 'translate-y-0 opacity-100 blur-0'
+                  : 'translate-y-[2px] opacity-16 blur-[5px]'
+              }`}
+            >
+              {tok.text}
+            </span>
+          ))}
+        </div>
+        {slice.next && (
+          <button
+            type="button"
+            onClick={() => seek(Math.max(0, slice.next!.timeMs / 1000))}
+            className="max-w-[78%] cursor-pointer self-start rounded-[20px] rounded-bl-[6px] bg-white/[0.06] px-4 py-2 text-left text-[14.5px] leading-snug text-white/34 transition-colors duration-200 hover:bg-white/[0.1] hover:text-white/65"
+          >
             {slice.next.text}
           </button>
         )}
@@ -124,15 +189,15 @@ export function VerciLyricsOverlay({
 
   if (style === 'aurora') {
     return (
-      <div className="flex h-full flex-col justify-center gap-6 px-2 select-none">
+      <div className={`flex h-full flex-col justify-center gap-6 px-2 select-none ${maskClass}`}>
         {slice.prev?.text.trim() && (
-          <div className="translate-y-0 text-[clamp(16px,1.9vw,22px)] leading-snug font-medium text-white/26 blur-[1px] transition-all duration-500">
+          <div className="text-[clamp(16px,1.9vw,22px)] leading-snug font-medium text-white/24 transition-opacity duration-500">
             {slice.prev.text}
           </div>
         )}
         <div
           key={slice.index}
-          className="animate-[verci-aurora-in_420ms_cubic-bezier(0.22,1,0.36,1)_both] text-[clamp(26px,3.6vw,44px)] leading-[1.2] font-bold tracking-[0.01em] text-white drop-shadow-[0_0_24px_rgba(255,255,255,0.32)]"
+          className="animate-[verci-aurora-in_380ms_cubic-bezier(0.22,1,0.36,1)_both] text-[clamp(26px,3.6vw,44px)] leading-[1.2] font-bold tracking-[0.01em] text-white drop-shadow-[0_0_22px_rgba(255,255,255,0.28)]"
         >
           {words.length ? (
             words.map((w, i) => {
@@ -140,8 +205,8 @@ export function VerciLyricsOverlay({
               return (
                 <span
                   key={`${w.startMs}-${i}`}
-                  className={`inline-block mr-[0.26em] transition-all duration-300 ${
-                    active ? 'text-white opacity-100 scale-[1.03]' : 'text-white/35 opacity-60 scale-100'
+                  className={`inline-block mr-[0.26em] transition-[opacity,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    active ? 'opacity-100 translate-y-[-1px]' : 'opacity-38 translate-y-0'
                   }`}
                 >
                   {w.text}
@@ -156,7 +221,7 @@ export function VerciLyricsOverlay({
           <button
             type="button"
             onClick={() => seek(Math.max(0, slice.next!.timeMs / 1000))}
-            className="cursor-pointer text-left text-[clamp(16px,2vw,24px)] leading-snug font-medium text-white/38 blur-[0.8px] transition-all duration-300 hover:text-white/70 hover:blur-0"
+            className="cursor-pointer text-left text-[clamp(16px,2vw,24px)] leading-snug font-medium text-white/36 transition-[opacity,color] duration-300 hover:text-white/72"
           >
             {slice.next.text}
           </button>
@@ -167,19 +232,19 @@ export function VerciLyricsOverlay({
 
   // Default: 'cinema'
   return (
-    <div className="flex h-full flex-col justify-center gap-5 px-2 select-none">
+    <div className={`flex h-full flex-col justify-center gap-5 px-2 select-none ${maskClass}`}>
       {slice.prev?.text.trim() && (
         <button
           type="button"
           onClick={() => seek(Math.max(0, slice.prev!.timeMs / 1000))}
-          className="cursor-pointer text-left text-[clamp(15px,1.8vw,21px)] leading-snug font-medium text-white/24 transition-all duration-400 hover:text-white/55"
+          className="cursor-pointer text-left text-[clamp(15px,1.8vw,21px)] leading-snug font-medium text-white/24 transition-colors duration-300 hover:text-white/58"
         >
           {slice.prev.text}
         </button>
       )}
       <div
         key={slice.index}
-        className="animate-[verci-cinema-in_380ms_cubic-bezier(0.22,1,0.36,1)_both] text-[clamp(28px,4vw,48px)] leading-[1.15] font-extrabold tracking-[-0.03em] text-white"
+        className="animate-[verci-cinema-in_340ms_cubic-bezier(0.22,1,0.36,1)_both] text-[clamp(28px,4vw,48px)] leading-[1.16] font-extrabold tracking-[-0.03em] text-white"
       >
         {words.length ? (
           words.map((w, i) => {
@@ -203,7 +268,7 @@ export function VerciLyricsOverlay({
         <button
           type="button"
           onClick={() => seek(Math.max(0, slice.next!.timeMs / 1000))}
-          className="cursor-pointer text-left text-[clamp(18px,2.2vw,26px)] leading-snug font-semibold text-white/40 transition-all duration-300 hover:text-white/75"
+          className="cursor-pointer text-left text-[clamp(18px,2.2vw,26px)] leading-snug font-semibold text-white/38 transition-colors duration-250 hover:text-white/75"
         >
           {slice.next.text}
         </button>

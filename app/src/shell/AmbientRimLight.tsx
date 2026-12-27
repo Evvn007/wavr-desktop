@@ -2,10 +2,9 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { usePlayer } from '@/state/player';
 
 /**
- * Lumn-style ambient edge lighting for the full-screen player.
- * Extracts a vivid accent color from the current album cover (once per track)
- * and paints a soft breathing rim glow along all 4 screen edges.
- * Pure CSS + opacity/transform only — zero WebGL overhead or idle polling.
+ * Refined Lumn-style ambient perimeter lighting for the full-screen player.
+ * Extracts a vivid 2-color palette from the album artwork once per track and
+ * paints a smooth breathing dual-sweep edge aura + delicate hairline bezel.
  */
 function samplePalette(url: string): Promise<[string, string]> {
   return new Promise((resolve) => {
@@ -18,7 +17,7 @@ function samplePalette(url: string): Promise<[string, string]> {
         c.width = 20;
         c.height = 20;
         const ctx = c.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return resolve(['rgb(160,180,255)', 'rgb(90,110,190)']);
+        if (!ctx) return resolve(['rgb(160,180,255)', 'rgb(96,118,200)']);
         ctx.drawImage(img, 0, 0, 20, 20);
         const data = ctx.getImageData(0, 0, 20, 20).data;
         let r1 = 0, g1 = 0, b1 = 0, w1 = 0;
@@ -29,7 +28,7 @@ function samplePalette(url: string): Promise<[string, string]> {
           const min = Math.min(r, g, b);
           const sat = max === 0 ? 0 : (max - min) / max;
           const lum = max / 255;
-          const w = 0.15 + sat * 2.4 + lum * 0.6;
+          const w = 0.15 + sat * 2.6 + lum * 0.5;
           if (i < data.length / 2) {
             r1 += r * w; g1 += g * w; b1 += b * w; w1 += w;
           } else {
@@ -51,7 +50,7 @@ function samplePalette(url: string): Promise<[string, string]> {
 export function AmbientRimLight({ enabled }: { enabled: boolean }) {
   const artworkUrl = usePlayer((s) => s.nowPlaying?.artworkUrl ?? null);
   const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering');
-  const [colors, setColors] = useState<[string, string]>(['rgba(255,255,255,0.28)', 'rgba(200,210,255,0.22)']);
+  const [colors, setColors] = useState<[string, string]>(['rgba(255,255,255,0.22)', 'rgba(195,210,255,0.16)']);
 
   useEffect(() => {
     if (!enabled || !artworkUrl) return;
@@ -77,31 +76,31 @@ export function AmbientRimLight({ enabled }: { enabled: boolean }) {
       className="pointer-events-none absolute inset-0 z-1 overflow-hidden transition-opacity duration-700"
       style={style}
     >
-      {/* Top & bottom ambient edges */}
+      {/* Primary sweeping radial aura */}
       <div
-        className={`absolute inset-x-[-10%] -top-14 h-36 rounded-full opacity-55 blur-[56px] transition-colors duration-1000 ${playing ? 'animate-[lumn-breathe_4.6s_ease-in-out_infinite]' : 'opacity-28'}`}
-        style={{ background: 'linear-gradient(90deg, var(--rim-a), var(--rim-b), var(--rim-a))' }}
+        className={`absolute inset-0 transition-opacity duration-1000 ${playing ? 'animate-[lumn-breathe_5.2s_ease-in-out_infinite]' : 'opacity-28'}`}
+        style={{
+          background:
+            'radial-gradient(64% 46% at 14% 2%, color-mix(in srgb, var(--rim-a) 34%, transparent), transparent 72%), ' +
+            'radial-gradient(64% 46% at 88% 98%, color-mix(in srgb, var(--rim-b) 30%, transparent), transparent 72%)',
+        }}
       />
+      {/* Counter-phase opposite-corner sweep for organic living feel */}
       <div
-        className={`absolute inset-x-[-10%] -bottom-16 h-40 rounded-full opacity-50 blur-[60px] transition-colors duration-1000 ${playing ? 'animate-[lumn-breathe_5.4s_ease-in-out_infinite_reverse]' : 'opacity-24'}`}
-        style={{ background: 'linear-gradient(90deg, var(--rim-b), var(--rim-a), var(--rim-b))' }}
+        className={`absolute inset-0 transition-opacity duration-1000 ${playing ? 'animate-[lumn-sweep_8.4s_ease-in-out_infinite_alternate]' : 'opacity-18'}`}
+        style={{
+          background:
+            'radial-gradient(50% 38% at 88% 6%, color-mix(in srgb, var(--rim-b) 24%, transparent), transparent 70%), ' +
+            'radial-gradient(50% 38% at 12% 94%, color-mix(in srgb, var(--rim-a) 22%, transparent), transparent 70%)',
+        }}
       />
-      {/* Left & right ambient edges */}
-      <div
-        className={`absolute inset-y-[-8%] -left-14 w-32 rounded-full opacity-45 blur-[54px] transition-colors duration-1000 ${playing ? 'animate-[lumn-breathe_5.1s_ease-in-out_infinite]' : 'opacity-20'}`}
-        style={{ background: 'linear-gradient(180deg, var(--rim-a), var(--rim-b))' }}
-      />
-      <div
-        className={`absolute inset-y-[-8%] -right-14 w-32 rounded-full opacity-45 blur-[54px] transition-colors duration-1000 ${playing ? 'animate-[lumn-breathe_4.9s_ease-in-out_infinite_reverse]' : 'opacity-20'}`}
-        style={{ background: 'linear-gradient(180deg, var(--rim-b), var(--rim-a))' }}
-      />
-      {/* Ultra-crisp inner hairline light bezel */}
+      {/* Clean continuous perimeter light bezel */}
       <div
         className="absolute inset-0 rounded-[inherit] transition-shadow duration-700"
         style={{
           boxShadow: playing
-            ? 'inset 0 0 28px color-mix(in srgb, var(--rim-a) 32%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--rim-a) 26%, transparent)'
-            : 'inset 0 0 18px color-mix(in srgb, var(--rim-a) 16%, transparent), inset 0 0 0 1px rgba(255,255,255,0.08)',
+            ? 'inset 0 0 48px color-mix(in srgb, var(--rim-a) 24%, transparent), inset 0 0 14px color-mix(in srgb, var(--rim-b) 20%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--rim-a) 22%, transparent)'
+            : 'inset 0 0 22px color-mix(in srgb, var(--rim-a) 10%, transparent), inset 0 0 0 1px rgba(255,255,255,0.06)',
         }}
       />
     </div>

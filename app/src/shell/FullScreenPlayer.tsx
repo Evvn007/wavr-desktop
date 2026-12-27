@@ -432,7 +432,7 @@ export function FullScreenPlayer() {
   const [rimGlow, setRimGlow] = useState(() => localStorage.getItem('wavr:exp-rim-glow') !== '0');
   const [lyricStyle, setLyricStyle] = useState<VerciLyricStyle>(() => {
     const raw = localStorage.getItem('wavr:exp-lyric-style');
-    return raw === 'cinema' || raw === 'code' || raw === 'aurora' ? raw : 'classic';
+    return raw === 'cinema' || raw === 'code' || raw === 'aurora' || raw === 'chat' ? raw : 'classic';
   });
   const pickLyricStyle = (next: VerciLyricStyle) => {
     setLyricStyle(next);
@@ -930,10 +930,10 @@ export function FullScreenPlayer() {
       <button ref={close} data-fs-corner className={`${corner} top-4 left-5`} aria-label="Close" onClick={() => setFullScreen(false)}>
         <ChevronDown size={22} />
       </button>
-      {/* Experimental Verci/Novastarr lyric style & Lumn rim glow switcher */}
+      {/* Experimental Verci/Novastarr lyric style & Lumn rim glow switcher (minimal, no card shape) */}
       <div
         data-fs-corner
-        className={`absolute top-[18px] left-16 z-3 flex items-center gap-0.5 rounded-full border border-white/12 bg-black/38 p-0.5 backdrop-blur-md transition-opacity duration-300 max-sm:hidden${hidden}`}
+        className={`absolute top-[22px] left-16 z-3 flex items-center gap-3.5 transition-opacity duration-300 max-sm:hidden ${hidden}`}
         role="group"
         aria-label="Visual style"
       >
@@ -942,28 +942,45 @@ export function FullScreenPlayer() {
           ['cinema', 'Cinema'],
           ['code', 'Code'],
           ['aurora', 'Aurora'],
+          ['chat', 'Chat'],
         ] as const).map(([id, label]) => (
           <button
             key={id}
             type="button"
             onClick={() => pickLyricStyle(id)}
-            className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-              lyricStyle === id ? 'bg-white/20 text-white' : 'text-white/55 hover:text-white/85'
+            className={`relative cursor-pointer py-1 text-[12px] font-medium tracking-[0.01em] transition-[color,opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.95] ${
+              lyricStyle === id
+                ? 'text-white'
+                : 'text-white/45 hover:text-white/82'
             }`}
           >
             {label}
+            {lyricStyle === id && (
+              <span
+                className="absolute inset-x-0 -bottom-0.5 h-[1.5px] rounded-full bg-white/90"
+                aria-hidden="true"
+              />
+            )}
           </button>
         ))}
-        <span className="mx-0.5 h-3.5 w-px bg-white/15" aria-hidden="true" />
+        <span className="h-3 w-px bg-white/18" aria-hidden="true" />
         <button
           type="button"
           onClick={toggleRimGlow}
           aria-pressed={rimGlow}
-          className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-            rimGlow ? 'bg-white/20 text-white' : 'text-white/45 hover:text-white/80'
+          className={`relative cursor-pointer py-1 text-[12px] font-medium tracking-[0.01em] transition-[color,opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.95] ${
+            rimGlow
+              ? 'text-white'
+              : 'text-white/40 hover:text-white/80'
           }`}
         >
           Glow
+          {rimGlow && (
+            <span
+              className="absolute inset-x-0 -bottom-0.5 h-[1.5px] rounded-full bg-white/90"
+              aria-hidden="true"
+            />
+          )}
         </button>
       </div>
       {/* The music video's quality, just inside the full-screen button. */}
