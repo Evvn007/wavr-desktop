@@ -569,6 +569,8 @@ let drmProbeTries = 0;
 let landingLagMs = 0;
 let landingLagKnown = false;
 let lagSampleAfterMs = 0;
+let startSentAtMs = 0;
+let startPositionMs = 0;
 let alignsForTrack = 0;
 let lastAlignAtMs = 0;
 let alignCandidateCount = 0;
@@ -986,11 +988,13 @@ async function sendStart(): Promise<void> {
   landed = false;
   landedAtMs = 0;
   landingLagKnown = false;
-  lagSampleAfterMs = 0;
+  lagSampleAfterMs = now() + 1_000;
   alignCandidateCount = 0;
   echoUntilMs = now() + MIRROR_RULES.playEchoMs;
   runPageCommand('lowQuality');
   const positionMs = localPositionNow(now()) ?? localPositionMs;
+  startSentAtMs = now();
+  startPositionMs = positionMs;
   log(`starting ${uri} at ${Math.round(positionMs)}ms (try ${startsForTrack})`);
   scheduleLandCheck(MIRROR_RULES.landMs);
   try {
@@ -1285,6 +1289,9 @@ function sampleLandingLag(at: number): void {
   const pageMs = pagePositionAt(page, at);
   const localMs = localPositionNow(at);
   if (pageMs < 0 || localMs === null) return;
+  if (startSentAtMs > 0 && at - startSentAtMs < 3_500 && Math.abs(pageMs - startPositionMs) > 12_000) {
+    return;
+  }
   landingLagMs = Math.max(-15_000, Math.min(45_000, localMs - pageMs));
   landingLagKnown = true;
   log(`landing lag ${Math.round(landingLagMs)}ms; leaving page to play through`);
