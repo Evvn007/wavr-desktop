@@ -15,6 +15,8 @@ import { join } from 'node:path';
  * processes, two minutes after minimising: idle on Settings, 138 MB → 20–30 MB;
  * playing, 238 MB → 110–160 MB, at half the CPU (5.6% → 2.6% of a core).
  */
+let trimTimer: ReturnType<typeof setInterval> | null = null;
+
 export function releaseMemoryWhileHidden(window: BrowserWindow): void {
   const away = () => {
     window.webContents.setBackgroundThrottling(true);
@@ -25,6 +27,16 @@ export function releaseMemoryWhileHidden(window: BrowserWindow): void {
   window.on('hide', away);
   window.on('restore', back);
   window.on('show', back);
+
+  // Guard against runaway hidden renderer leaks (e.g. Spotify web player climbing past 1.5 GB)
+  if (!trimTimer) {
+    trimTimer = setInterval(() => {
+      const bloated = app.getAppMetrics().some(
+        (m) => m.type === 'Tab' && m.memory.workingSetSize > 480 * 1024,
+      );
+      if (bloated) trimWorkingSets();
+    }, 120_000);
+  }
 }
 
 /**
