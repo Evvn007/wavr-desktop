@@ -17,6 +17,7 @@ import { installRules } from '../../extension/lib/rules';
 import { installEngine, type RequestContext } from './dnr';
 import { releaseMemoryWhileHidden } from './memory';
 import { attachTrayWindow, closeToTray, flushDesktopSettings, onSessionEnd, resolveTrayRpc, settingsNow, setUpTray, updateTrayPlayback } from './tray';
+import { currentUsbDevice, launchCompanionOnDevice, startUsbDeviceWatcher } from './companionServer';
 import { setUpThumbar, type ThumbarController } from './thumbar';
 import { ensureAppFolders, migrateLegacyStoreFiles } from './appPaths';
 import { detectDesktopLogHeading } from './deviceInfo';
@@ -594,6 +595,15 @@ async function serveDesktopSettings(): Promise<void> {
   const update = await setUpTray(() => mainWindow, createMainWindow);
   const deviceHeading = detectDesktopLogHeading(app.getVersion());
   ipcMain.handle('wavr-desktop:settings', (event) => (fromPage(event) ? settingsNow() : null));
+  ipcMain.handle('wavr-companion:get-device', (event) => (fromPage(event) ? currentUsbDevice() : null));
+  ipcMain.handle('wavr-companion:connect', async (event, serial: unknown) =>
+    fromPage(event) && typeof serial === 'string' ? launchCompanionOnDevice(serial) : { ok: false },
+  );
+  startUsbDeviceWatcher((device) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('wavr-companion:device', device);
+    }
+  });
   ipcMain.handle('wavr-desktop:set-settings', (event, change: unknown) =>
     fromPage(event) && change && typeof change === 'object' ? update(change) : null,
   );

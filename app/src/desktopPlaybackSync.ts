@@ -588,8 +588,8 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         return;
       }
       if (lyricsFor === videoId && lyricsResult?.strongWordSync) return;
-      if (lyricsFor === videoId && lyricsResult && !document.hidden) return;
-      if (!document.hidden || lyricsLoadingFor === videoId) return;
+      if (lyricsFor === videoId && lyricsResult) return;
+      if (lyricsLoadingFor === videoId) return;
       lyricsLoadingFor = videoId;
       const entry = s.queue[s.index];
       void lookupLyrics({
@@ -840,10 +840,9 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
     });
 
     let lastLyricKey = '';
-    // 200 ms: the mini window interpolates word-by-word locally via performance.now(),
-    // so pushing every 200 ms keeps sync tight with half the idle CPU/IPC churn.
+    // 250 ms: keeps both the minimized mini player and the USB companion
+    // display synced word-by-word; only pushes IPC when line/word/second changes.
     const lyricTimer = setInterval(() => {
-      if (!document.hidden) return; // mini player is up only while away
       const state = lyricLinesNow();
       const wordIndex = state.lyricWords
         ? state.lyricWords.findIndex(
@@ -860,7 +859,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
       if (key === lastLyricKey) return;
       lastLyricKey = key;
       pushTray();
-    }, 200);
+    }, 250);
 
     // The mini windows' own appearance settings ride the tray state, so a
     // toggle in Settings reaches them at once, not on the next track.

@@ -1,5 +1,6 @@
 import { Layers, Monitor, Sliders } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { flashSettingApplied } from '@/components/SettingFeedback';
 import { PageHeader } from '@/components/PageHeader';
 import { desktop, useDesktopSettings, useSetDesktopSettings, type SpotifyCatchupSnapshot } from '@/desktop';
 import { useLyricsSettings } from '@/lyrics/settings';
@@ -54,7 +55,7 @@ export default function DesktopSettingsPage() {
             }
             icon={<Monitor size={18} />}
             checked={settings.data?.closeToTray ?? true}
-            onChange={(on) => set.mutate({ closeToTray: on })}
+            onChange={(on) => { set.mutate({ closeToTray: on }); flashSettingApplied('Saved', true); }}
           />
         </section>
 
@@ -65,7 +66,7 @@ export default function DesktopSettingsPage() {
             detail="Displays the small draggable song card when wavr is minimized. Turn off to save memory and keep the desktop clear."
             icon={<Layers size={18} />}
             checked={settings.data?.miniPlayerEnabled ?? true}
-            onChange={(on) => set.mutate({ miniPlayerEnabled: on })}
+            onChange={(on) => { set.mutate({ miniPlayerEnabled: on }); flashSettingApplied('Mini Player updated', true); }}
           />
           <div className={`${settingsUi.row} gap-4 hairline-[52px] ${(settings.data?.miniPlayerEnabled ?? true) ? '' : 'opacity-45 pointer-events-none'}`}>
             <span className={settingsUi.rowIcon} aria-hidden="true"><Sliders size={18} /></span>
@@ -81,7 +82,7 @@ export default function DesktopSettingsPage() {
                 step={1}
                 aria-label="Mini Player Blur Intensity"
                 value={settings.data?.miniBlur ?? 22}
-                onChange={(e) => set.mutate({ miniBlur: Number(e.target.value) })}
+                onChange={(e) => { set.mutate({ miniBlur: Number(e.target.value) }); flashSettingApplied(`Mini blur ${e.target.value}px`); }}
                 className="h-1.5 w-28 cursor-pointer accent-key"
               />
               <span className="w-10 text-right type-callout-emphasized tabular-nums text-secondary">
@@ -94,7 +95,7 @@ export default function DesktopSettingsPage() {
             detail="When wavr is minimized, show a separate transparent floating lyrics card. Turning off frees its renderer memory."
             icon={<Monitor size={18} />}
             checked={settings.data?.miniLyrics ?? true}
-            onChange={(on) => set.mutate({ miniLyrics: on })}
+            onChange={(on) => { set.mutate({ miniLyrics: on }); flashSettingApplied('Lyrics updated', true); }}
           />
           <Toggle
             label="Mini Player: Lyrics Only"
@@ -104,15 +105,15 @@ export default function DesktopSettingsPage() {
                 : 'When wavr is minimized, show only the synced lyrics — no song card, title or controls. Hover for play controls, double-click to open wavr.'
             }
             icon={<Monitor size={18} />}
-            checked={settings.data?.miniLyricsOnly ?? true}
-            onChange={(on) => set.mutate({ miniLyricsOnly: on })}
+            checked={settings.data?.miniLyricsOnly ?? false}
+            onChange={(on) => { set.mutate({ miniLyricsOnly: on }); flashSettingApplied(on ? 'Lyrics-only enabled' : 'Sound card restored', true); }}
           />
           <Toggle
             label="Lyrics Overlay Shadow"
             detail="A soft shadow behind the floating lyrics words, so they stay readable over anything on screen. Off for a flat, clean look."
             icon={<Monitor size={18} />}
             checked={overlayShadow}
-            onChange={setOverlayShadow}
+            onChange={(on) => { setOverlayShadow(on); flashSettingApplied('Shadow updated'); }}
           />
           <Toggle
             label="Lock Mini Player Place"

@@ -14,6 +14,7 @@ import {
 import { join } from 'node:path';
 import { FileStorage } from './storage';
 import { configSet } from './configStore';
+import { pushCompanionState, startCompanionServer, stopCompanionServer } from './companionServer';
 
 /**
  * Closing the window can keep wavr running in the system tray (the menu
@@ -253,6 +254,7 @@ let trayWindowCreator: (() => void) | null = null;
 export const isQuitting = () => quitting;
 const letGo = () => {
   quitting = true;
+  stopCompanionServer();
 };
 app.on('before-quit', letGo);
 // A hidden window that refused to close would hold up shutting down or logging off.
@@ -531,6 +533,7 @@ function pushPopupState(): void {
   if (miniLyricsWindow && !miniLyricsWindow.isDestroyed() && miniLyricsReady) {
     miniLyricsWindow.webContents.send('wavr-tray:state', payload);
   }
+  pushCompanionState(payload);
 }
 
 /** Whether the floating lyrics section should be up right now. */
@@ -1091,6 +1094,15 @@ export async function setUpTray(
     MINI_LYRICS_LIMITS,
   );
   syncTray(getWindow, create);
+  startCompanionServer({
+    getState: () => popupPayload(),
+    onAction: (action) => sendTrayAction(action),
+    onSeek: (fraction) => {
+      const win = trayWindowGetter?.();
+      if (!win || win.isDestroyed()) return;
+      win.webContents.send('wavr-playback:tray-seek', fraction);
+    },
+  });
   return async (change) => {
     current = {
       ...current,

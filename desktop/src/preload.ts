@@ -198,6 +198,15 @@ contextBridge.exposeInMainWorld('wavrDesktop', {
     },
   },
   openExternal: (url: string) => ipcRenderer.send('wavr-desktop:open-external', url),
+  companion: {
+    getDevice: () => ipcRenderer.invoke('wavr-companion:get-device'),
+    connect: (serial: string) => ipcRenderer.invoke('wavr-companion:connect', serial),
+    onDevice: (callback: (device: { serial: string; model: string } | null) => void) => {
+      const handler = (_event: unknown, device: { serial: string; model: string } | null) => callback(device);
+      ipcRenderer.on('wavr-companion:device', handler);
+      return () => ipcRenderer.removeListener('wavr-companion:device', handler);
+    },
+  },
   // Discord presence outcome for Copy log (desktop/src/main.ts).
   discordStatus: () => ipcRenderer.invoke('wavr-discord:status'),
   monochrome: {

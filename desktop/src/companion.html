@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#09090b" />
+    <title>wavr Deck</title>
+    <style>
+      @property --accent { syntax: '<color>'; inherits: true; initial-value: rgb(160, 180, 255); }
+      @property --tint { syntax: '<color>'; inherits: true; initial-value: rgb(28, 30, 42); }
+      html { transition: --accent 0.9s ease, --tint 0.9s ease; }
+
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+      [hidden] { display: none !important; }
+
+      html, body {
+        margin: 0; padding: 0;
+        width: 100%; height: 100%;
+        background: #09090b;
+        color: #f4f4f5;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        overflow: hidden;
+      }
+
+      /* Dual ambient backdrop for silky crossfade on track change */
+      .bg-art {
+        position: fixed; inset: -14%;
+        width: 128%; height: 128%;
+        object-fit: cover;
+        filter: blur(44px) saturate(1.85) brightness(0.42);
+        opacity: 0;
+        transform: scale(1.06);
+        transition: opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+        pointer-events: none;
+      }
+      .bg-art.visible { opacity: 0.72; }
+
+      .rim-glow {
+        position: fixed; inset: 0;
+        pointer-events: none;
+        background:
+          radial-gradient(60% 48% at 15% 4%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 72%),
+          radial-gradient(58% 46% at 88% 96%, color-mix(in srgb, var(--accent) 24%, transparent), transparent 74%);
+        box-shadow:
+          inset 0 0 56px color-mix(in srgb, var(--accent) 18%, transparent),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+        animation: breathe 5.6s ease-in-out infinite;
+      }
+      @keyframes breathe {
+        0%, 100% { opacity: 0.65; }
+        50% { opacity: 1; }
+      }
+      body.paused .rim-glow { animation-play-state: paused; opacity: 0.35; }
+
+      .shell {
+        position: relative; z-index: 2;
+        display: grid;
+        grid-template-columns: minmax(220px, 42%) minmax(0, 1fr);
+        align-items: center;
+        gap: clamp(20px, 4vw, 52px);
+        width: 100%; height: 100%;
+        padding: clamp(20px, 4vw, 44px);
+      }
+
+      @media (orientation: portrait) {
+        .shell {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto minmax(0, 1fr);
+          gap: 18px;
+          padding: 24px 20px 28px;
+        }
+      }
+
+      /* Left column: artwork, meta, seek, controls */
+      .player-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+        min-width: 0;
+      }
+
+      .art-box {
+        position: relative;
+        width: min(100%, 290px);
+        aspect-ratio: 1 / 1;
+        border-radius: 22px;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.06);
+        box-shadow:
+          0 24px 60px rgba(0, 0, 0, 0.56),
+          inset 0 0.5px 0 rgba(255, 255, 255, 0.28);
+        transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      body.paused .art-box { transform: scale(0.94); }
+      @media (orientation: portrait) {
+        .art-box { width: min(68vw, 250px); }
+      }
+
+      .art-img {
+        position: absolute; inset: 0;
+        width: 100%; height: 100%;
+        object-fit: cover;
+        opacity: 0;
+        filter: blur(8px);
+        transform: scale(1.06);
+        transition: opacity 0.5s ease, filter 0.5s ease, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .art-img.visible { opacity: 1; filter: blur(0); transform: scale(1); }
+
+      .meta {
+        width: 100%;
+        text-align: center;
+        min-width: 0;
+      }
+      .title {
+        font-size: clamp(19px, 2.5vw, 26px);
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: #ffffff;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+      }
+      .artist {
+        margin-top: 3px;
+        font-size: clamp(13px, 1.7vw, 16px);
+        color: rgba(255, 255, 255, 0.65);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+
+      /* Interactive 2D dotted equalizer seek bar */
+      .seek-wrap { width: 100%; max-width: 320px; }
+      .seek-bar {
+        width: 100%; height: 28px;
+        cursor: pointer; touch-action: none;
+      }
+      .seek-bar canvas { display: block; width: 100%; height: 100%; }
+      .times {
+        display: flex; justify-content: space-between;
+        font-size: 11.5px; font-variant-numeric: tabular-nums;
+        color: rgba(255, 255, 255, 0.55);
+        margin-top: 2px;
+      }
+
+      /* Touch-friendly controls (48px+ targets) */
+      .controls {
+        display: flex; align-items: center; justify-content: center; gap: 14px;
+      }
+      .btn {
+        width: 48px; height: 48px;
+        border: 0; border-radius: 999px;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.78);
+        display: grid; place-items: center;
+        cursor: pointer;
+        transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, color 0.16s ease;
+      }
+      .btn:active { transform: scale(0.9); background: rgba(255, 255, 255, 0.12); }
+      .btn.active { color: #fa586a; }
+      .btn-play {
+        width: 60px; height: 60px;
+        border-radius: 18px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(18, 18, 24, 0.85) 100%);
+        color: #ffffff;
+        box-shadow:
+          0 10px 26px rgba(0, 0, 0, 0.45),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+          inset 0 1px 0 rgba(255, 255, 255, 0.26);
+      }
+      .btn-play:active { transform: scale(0.92); }
+
+      /* Right column: synced kinetic lyrics */
+      .lyrics-col {
+        position: relative;
+        height: 100%;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 16px;
+        padding: 12px 4px;
+        -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+        mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+      }
+      .lyric-prev {
+        font-size: clamp(16px, 2vw, 22px);
+        color: rgba(255, 255, 255, 0.28);
+        font-weight: 500;
+        line-height: 1.3;
+        transition: opacity 0.35s ease;
+      }
+      .lyric-curr {
+        font-size: clamp(26px, 3.8vw, 46px);
+        font-weight: 800;
+        line-height: 1.18;
+        letter-spacing: -0.025em;
+        color: #ffffff;
+        text-shadow: 0 4px 26px rgba(0, 0, 0, 0.38);
+      }
+      .lyric-curr .w {
+        display: inline-block;
+        margin-right: 0.24em;
+        transition: opacity 0.24s ease, filter 0.26s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .lyric-curr .w.pending { opacity: 0.34; }
+      .lyric-curr .w.sung { opacity: 1; }
+      body.mode-chat .lyric-curr {
+        align-self: flex-start;
+        background: rgba(255, 255, 255, 0.94);
+        color: #09090b;
+        border-radius: 22px 22px 22px 6px;
+        padding: 14px 20px;
+        font-size: clamp(20px, 2.8vw, 32px);
+        text-shadow: none;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
+      }
+      body.mode-chat .lyric-curr .w.pending { opacity: 0.16; filter: blur(3px); transform: translateY(2px) scale(0.97); }
+      body.mode-chat .lyric-curr .w.sung { opacity: 1; filter: blur(0); transform: translateY(0) scale(1); }
+      body.mode-code .lyric-curr {
+        font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+        font-size: clamp(20px, 2.8vw, 34px);
+        font-weight: 600;
+      }
+      .lyric-next {
+        font-size: clamp(18px, 2.2vw, 26px);
+        color: rgba(255, 255, 255, 0.42);
+        font-weight: 600;
+        line-height: 1.3;
+      }
+
+      /* Top-right minimal mode tabs + fullscreen */
+      .topbar {
+        position: fixed;
+        top: 12px; right: 16px;
+        z-index: 10;
+        display: flex; align-items: center; gap: 14px;
+      }
+      .tab {
+        border: 0; background: transparent; padding: 6px 2px;
+        color: rgba(255, 255, 255, 0.42);
+        font-size: 12px; font-weight: 600; cursor: pointer;
+        position: relative;
+      }
+      .tab.active { color: #ffffff; }
+      .tab.active::after {
+        content: ''; position: absolute; left: 0; right: 0; bottom: 0;
+        height: 1.5px; border-radius: 99px; background: #fff;
+      }
+    </style>
+  </head>
+  <body class="paused">
+    <img class="bg-art" id="bg-art-prev" alt="" referrerpolicy="no-referrer" />
+    <img class="bg-art" id="bg-art" alt="" referrerpolicy="no-referrer" />
+    <div class="rim-glow"></div>
+
+    <div class="topbar">
+      <button class="tab active" data-mode="cinema">Cinema</button>
+      <button class="tab" data-mode="chat">Chat</button>
+      <button class="tab" data-mode="code">Code</button>
+      <button class="tab" id="btn-fs" title="Fullscreen">⛶</button>
+    </div>
+
+    <div class="shell">
+      <div class="player-col">
+        <div class="art-box">
+          <img class="art-img" id="art-img" alt="" referrerpolicy="no-referrer" />
+        </div>
+        <div class="meta">
+          <div class="title" id="title">wavr Deck</div>
+          <div class="artist" id="artist">Connected over USB</div>
+        </div>
+        <div class="seek-wrap">
+          <div class="seek-bar" id="seek-bar">
+            <canvas id="eq-canvas"></canvas>
+          </div>
+          <div class="times">
+            <span id="time-cur">0:00</span>
+            <span id="time-dur">0:00</span>
+          </div>
+        </div>
+        <div class="controls">
+          <button class="btn" id="btn-shuffle" aria-label="Shuffle">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+          </button>
+          <button class="btn" id="btn-prev" aria-label="Previous">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="2.5" height="14" rx="1.2"/><path d="M19.2 5.4a1 1 0 0 1 1.5.86v11.48a1 1 0 0 1-1.5.86L9.1 12.86a1 1 0 0 1 0-1.72L19.2 5.4z"/></svg>
+          </button>
+          <button class="btn btn-play" id="btn-play" aria-label="Play/Pause">
+            <svg id="icon-play" width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 4.8a1.2 1.2 0 0 1 1.82-1.02l11.2 7.2a1.2 1.2 0 0 1 0 2.04l-11.2 7.2A1.2 1.2 0 0 1 7.5 19.2V4.8z"/></svg>
+            <svg id="icon-pause" width="26" height="26" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4.5" width="4.4" height="15" rx="1.6"/><rect x="13.6" y="4.5" width="4.4" height="15" rx="1.6"/></svg>
+          </button>
+          <button class="btn" id="btn-next" aria-label="Next">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M4.8 5.4a1 1 0 0 0-1.5.86v11.48a1 1 0 0 0 1.5.86l10.1-5.74a1 1 0 0 0 0-1.72L4.8 5.4z"/><rect x="17.5" y="5" width="2.5" height="14" rx="1.2"/></svg>
+          </button>
+          <button class="btn" id="btn-repeat" aria-label="Repeat">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14m-14 14-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="lyrics-col">
+        <div class="lyric-prev" id="lyric-prev"></div>
+        <div class="lyric-curr" id="lyric-curr">♪</div>
+        <div class="lyric-next" id="lyric-next"></div>
+      </div>
+    </div>
+
+    <script>
+      const artImg = document.getElementById('art-img');
+      const bgArt = document.getElementById('bg-art');
+      const bgArtPrev = document.getElementById('bg-art-prev');
+      const titleEl = document.getElementById('title');
+      const artistEl = document.getElementById('artist');
+      const lyricPrevEl = document.getElementById('lyric-prev');
+      const lyricCurrEl = document.getElementById('lyric-curr');
+      const lyricNextEl = document.getElementById('lyric-next');
+      const eqCanvas = document.getElementById('eq-canvas');
+      const seekBar = document.getElementById('seek-bar');
+      const timeCurEl = document.getElementById('time-cur');
+      const timeDurEl = document.getElementById('time-dur');
+      const iconPlay = document.getElementById('icon-play');
+      const iconPause = document.getElementById('icon-pause');
+      const btnShuffle = document.getElementById('btn-shuffle');
+      const btnRepeat = document.getElementById('btn-repeat');
+
+      let lastArt = null;
+      let lastLine = '';
+      let lastWordsKey = '';
+      let words = [];
+      let wordSpans = [];
+      let playing = false;
+      let hasTrack = false;
+      let durationMs = 0;
+      let anchorMs = 0;
+      let anchorAt = performance.now();
+      let lyricAnchorMs = 0;
+      let lyricAnchorAt = performance.now();
+      let progress = 0;
+      let dragging = false;
+      let accentRgb = [160, 180, 255];
+
+      const fmt = (ms) => {
+        const s = Math.max(0, Math.floor((ms || 0) / 1000));
+        return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      };
+
+      const send = (path, payload) =>
+        fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }).catch(() => {});
+
+      function sampleAccent(url) {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.referrerPolicy = 'no-referrer';
+        img.onload = () => {
+          try {
+            const c = document.createElement('canvas');
+            c.width = 16; c.height = 16;
+            const ctx = c.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(img, 0, 0, 16, 16);
+            const d = ctx.getImageData(0, 0, 16, 16).data;
+            let r = 0, g = 0, b = 0, w = 0;
+            for (let i = 0; i < d.length; i += 4) {
+              const mx = Math.max(d[i], d[i + 1], d[i + 2]);
+              const mn = Math.min(d[i], d[i + 1], d[i + 2]);
+              const wt = 0.2 + ((mx - mn) / 255) * 2.4;
+              r += d[i] * wt; g += d[i + 1] * wt; b += d[i + 2] * wt; w += wt;
+            }
+            accentRgb = [Math.round(r / w), Math.round(g / w), Math.round(b / w)];
+            document.documentElement.style.setProperty('--accent', `rgb(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]})`);
+          } catch {}
+        };
+        img.src = url;
+      }
+
+      function drawEq(now) {
+        const rect = eqCanvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = Math.round(rect.width * dpr);
+        const h = Math.round(rect.height * dpr);
+        if (eqCanvas.width !== w || eqCanvas.height !== h) {
+          eqCanvas.width = w; eqCanvas.height = h;
+        }
+        const ctx = eqCanvas.getContext('2d');
+        ctx.clearRect(0, 0, w, h);
+        const cols = 48;
+        const maxRows = 6;
+        const r = Math.max(1.2 * dpr, (w / cols) * 0.24);
+        const stepY = (h - 2 * r) / maxRows;
+        const playCol = Math.round(progress * (cols - 1));
+        const t = now * 0.0045;
+        const [cr, cg, cb] = accentRgb;
+
+        for (let c = 0; c < cols; c++) {
+          const x = (c + 0.5) * (w / cols);
+          const played = c <= playCol;
+          let rows = 1;
+          if (played && (playing || dragging)) {
+            const near = Math.exp(-Math.pow((c - playCol) / 6, 2));
+            const wave = (0.5 + 0.5 * Math.sin(c * 0.52 - t)) * (0.5 + 0.5 * Math.cos(c * 0.28 + t * 1.3));
+            rows = 1 + Math.round(Math.min(1, (0.28 + 0.72 * near) * (0.35 + 0.65 * wave)) * (maxRows - 1));
+          }
+          for (let row = 0; row < rows; row++) {
+            const y = h - r - row * stepY;
+            ctx.beginPath();
+            ctx.arc(x, y, c === playCol && row === 0 ? r * 1.35 : r, 0, Math.PI * 2);
+            if (c === playCol && row === 0) {
+              ctx.fillStyle = '#fff';
+            } else if (played) {
+              ctx.fillStyle = row === 0 ? 'rgba(255,255,255,0.92)' : `rgba(${cr},${cg},${cb},${Math.max(0.32, 0.85 - row * 0.14)})`;
+            } else {
+              ctx.fillStyle = 'rgba(255,255,255,0.22)';
+            }
+            ctx.fill();
+          }
+        }
+      }
+
+      function paintWords(now) {
+        if (!wordSpans.length) return;
+        const pos = playing ? lyricAnchorMs + (now - lyricAnchorAt) : lyricAnchorMs;
+        for (let i = 0; i < words.length; i++) {
+          const sung = pos >= (words[i].startMs || 0);
+          wordSpans[i].classList.toggle('sung', sung);
+          wordSpans[i].classList.toggle('pending', !sung);
+        }
+      }
+
+      function applyState(s) {
+        if (!s) return;
+        hasTrack = Boolean(s.hasTrack);
+        playing = Boolean(s.playing);
+        document.body.classList.toggle('paused', !playing || !hasTrack);
+        iconPlay.hidden = playing;
+        iconPause.hidden = !playing;
+        btnShuffle.classList.toggle('active', Boolean(s.shuffle));
+        btnRepeat.classList.toggle('active', s.repeat && s.repeat !== 'off');
+
+        titleEl.textContent = s.title || (hasTrack ? 'Now Playing' : 'wavr Deck');
+        artistEl.textContent = s.artist || (hasTrack ? '' : 'Connected over USB');
+
+        if (s.artworkUrl && s.artworkUrl !== lastArt) {
+          const prev = lastArt;
+          lastArt = s.artworkUrl;
+          if (prev && bgArtPrev) {
+            bgArtPrev.src = prev;
+            bgArtPrev.classList.add('visible');
+            setTimeout(() => bgArtPrev.classList.remove('visible'), 900);
+          }
+          artImg.src = s.artworkUrl;
+          bgArt.src = s.artworkUrl;
+          artImg.classList.add('visible');
+          bgArt.classList.add('visible');
+          sampleAccent(s.artworkUrl);
+        } else if (!s.artworkUrl && lastArt) {
+          lastArt = null;
+          artImg.classList.remove('visible');
+          bgArt.classList.remove('visible');
+          bgArtPrev?.classList.remove('visible');
+        }
+
+        if (typeof s.durationMs === 'number' && s.durationMs > 0) durationMs = s.durationMs;
+        if (!dragging && typeof s.positionMs === 'number') {
+          anchorMs = s.positionMs;
+          anchorAt = performance.now();
+          if (durationMs > 0) progress = Math.min(1, Math.max(0, anchorMs / durationMs));
+        }
+
+        const line = s.lyricLine || '';
+        const next = s.lyricNext || '';
+        if (typeof s.lyricPositionMs === 'number') {
+          const transit = playing && typeof s.lyricSentAt === 'number'
+            ? Math.min(400, Math.max(0, Date.now() - s.lyricSentAt))
+            : 0;
+          lyricAnchorMs = s.lyricPositionMs + transit;
+          lyricAnchorAt = performance.now();
+        }
+        const newWords = Array.isArray(s.lyricWords) ? s.lyricWords : [];
+        const wKey = newWords.map((w) => w.text + '@' + w.startMs).join(' ');
+        if (line !== lastLine || wKey !== lastWordsKey) {
+          lyricPrevEl.textContent = lastLine && lastLine !== line ? lastLine : '';
+          lastLine = line;
+          lastWordsKey = wKey;
+          words = newWords;
+          wordSpans = [];
+          lyricCurrEl.textContent = '';
+          if (words.length) {
+            words.forEach((w, i) => {
+              const sp = document.createElement('span');
+              sp.className = 'w pending';
+              sp.textContent = w.text;
+              lyricCurrEl.appendChild(sp);
+              wordSpans.push(sp);
+            });
+          } else {
+            lyricCurrEl.textContent = line || '♪';
+          }
+        }
+        lyricNextEl.textContent = next;
+        paintWords(performance.now());
+      }
+
+      document.getElementById('btn-play').onclick = () => send('/action', { action: 'togglePlay' });
+      document.getElementById('btn-prev').onclick = () => send('/action', { action: 'previous' });
+      document.getElementById('btn-next').onclick = () => send('/action', { action: 'next' });
+      btnShuffle.onclick = () => send('/action', { action: 'toggleShuffle' });
+      btnRepeat.onclick = () => send('/action', { action: 'cycleRepeat' });
+
+      document.getElementById('btn-fs').onclick = () => {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+        else document.exitFullscreen?.().catch(() => {});
+      };
+
+      document.querySelectorAll('.tab[data-mode]').forEach((btn) => {
+        btn.onclick = () => {
+          const mode = btn.getAttribute('data-mode');
+          document.querySelectorAll('.tab[data-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+          document.body.classList.remove('mode-cinema', 'mode-chat', 'mode-code');
+          document.body.classList.add('mode-' + mode);
+        };
+      });
+
+      const fracOf = (e) => {
+        const r = seekBar.getBoundingClientRect();
+        return Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width)));
+      };
+      seekBar.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        seekBar.setPointerCapture?.(e.pointerId);
+        progress = fracOf(e);
+        drawEq(performance.now());
+      });
+      seekBar.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        progress = fracOf(e);
+        if (durationMs > 0) timeCurEl.textContent = fmt(progress * durationMs);
+        drawEq(performance.now());
+      });
+      const endSeek = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        const f = fracOf(e);
+        progress = f;
+        if (durationMs > 0) {
+          anchorMs = f * durationMs;
+          anchorAt = performance.now();
+        }
+        send('/seek', { fraction: f });
+      };
+      seekBar.addEventListener('pointerup', endSeek);
+      seekBar.addEventListener('pointercancel', endSeek);
+
+      setInterval(() => {
+        const now = performance.now();
+        if (playing && !dragging && durationMs > 0) {
+          const pos = Math.min(durationMs, anchorMs + (now - anchorAt));
+          progress = pos / durationMs;
+          timeCurEl.textContent = fmt(pos);
+          timeDurEl.textContent = fmt(durationMs);
+        }
+        paintWords(now);
+        drawEq(now);
+      }, 110);
+
+      // Keep screen awake on Android Chrome if supported
+      navigator.wakeLock?.request?.('screen').catch(() => {});
+
+      const es = new EventSource('/events');
+      es.onmessage = (ev) => {
+        try { applyState(JSON.parse(ev.data)); } catch {}
+      };
+      fetch('/state').then((r) => r.json()).then(applyState).catch(() => {});
+    </script>
+  </body>
+</html>

@@ -842,16 +842,26 @@ nav a, nav button { pointer-events: auto; cursor: pointer; }
 
 /* Experimental Lumn ambient rim lighting & Verci/Novastarr kinetic lyrics */
 @keyframes lumn-breathe {
-  0%, 100% { opacity: 0.34; transform: scale(1); }
-  50% { opacity: 0.62; transform: scale(1.045); }
-}
-@keyframes lumn-sweep {
-  0% { opacity: 0.22; transform: scale(1) translate3d(-1.5%, 1%, 0); }
-  100% { opacity: 0.56; transform: scale(1.05) translate3d(1.5%, -1%, 0); }
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.72; }
 }
 @keyframes verci-chat-in {
   from { opacity: 0; transform: translateY(10px) scale(0.95); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes goo-merge-left {
+  0% { transform: translate(-120px, -8px) scale(0.65); opacity: 0.9; }
+  65% { transform: translate(-52px, 6px) scale(1.1); opacity: 0.85; }
+  100% { transform: translate(-50%, 6px) scale(0.8); opacity: 0; }
+}
+@keyframes goo-merge-right {
+  0% { transform: translate(80px, -8px) scale(0.65); opacity: 0.9; }
+  65% { transform: translate(12px, 6px) scale(1.1); opacity: 0.85; }
+  100% { transform: translate(-50%, 6px) scale(0.8); opacity: 0; }
+}
+@keyframes goo-card-in {
+  from { opacity: 0; transform: translateY(-10px) scale(0.9); filter: blur(6px); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
 }
 @keyframes verci-cinema-in {
   from { opacity: 0; transform: translateY(16px) scale(0.96); filter: blur(8px); }

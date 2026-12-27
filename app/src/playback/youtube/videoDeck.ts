@@ -279,6 +279,10 @@ async function refreshOnce(): Promise<void> {
     trackLog.i(`video: ${active?.height ?? '?'}p ${active?.videoCodec ?? ''} (${label})`, stream.videoId);
     loadFailures.delete(`${stream.videoId}|${miniOnly}|${quality}`);
     useVideo.setState({ videoId: stream.videoId, aspect: stream.aspect, heights: stream.heights, activeHeight: active?.height ?? null });
+    if (!wanted!.audio.paused) {
+      video.currentTime = wanted!.audio.currentTime;
+      void video.play().catch(() => {});
+    }
     sync();
     timer ??= setInterval(sync, SYNC_EVERY_MS);
   } catch (error) {

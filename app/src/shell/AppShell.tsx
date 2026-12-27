@@ -27,6 +27,8 @@ import { AudioPipelineDialog } from './AudioPipelineDialog';
 import { AutomixOverviewDialog } from './AutomixOverviewDialog';
 import { SongInfoDialog } from './SongInfoDialog';
 import { SoftwareUpdateHost } from './UpdateDialog';
+import { UsbCompanionPopup } from './UsbCompanionPopup';
+import { SettingFeedback } from '@/components/SettingFeedback';
 import { Toaster } from '@/components/Toaster';
 import { FullScreenPlayer } from './fullScreenLoader';
 import { useRouteMemoryAndScroll } from './navigationMemory';
@@ -214,6 +216,8 @@ export function AppShell() {
       <AutomixOverviewDialog />
       <SongInfoDialog />
       {config.desktop && <SoftwareUpdateHost />}
+      <UsbCompanionPopup />
+      <SettingFeedback />
       <Toaster />
     </div>
   );

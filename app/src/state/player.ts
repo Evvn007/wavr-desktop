@@ -526,9 +526,10 @@ function runSmoothSkip(switchTrack: () => void, pauseOld = true) {
   const front = decks?.[active];
   const exclusive = Boolean(front?.engine.isExclusiveActive());
   const audible = !exclusive && !muted && volume > 0.01 && (status === 'playing' || status === 'buffering');
+  const alreadySkipping = skipFadeFrame !== null || skipUnsub !== null;
   // Chromium suspends requestAnimationFrame in minimized/hidden windows,
-  // which previously froze mini-player and tray next/previous clicks.
-  if (!audible || document.hidden) {
+  // and rapid taps should switch immediately instead of stacking 175ms fades.
+  if (!audible || document.hidden || alreadySkipping) {
     cancelSkipFade();
     if (skipGain !== 1) {
       skipGain = 1;
@@ -2291,6 +2292,14 @@ export async function convertVersion(): Promise<void> {
     // on the next start/replay of either id.
     musicOnlyAnswered.add(entry.track.videoId);
     musicOnlyAnswered.add(other.track.videoId);
+    if (other.isVideo) {
+      // Open full-screen theater mode so converted videos never get stuck
+      // inside the small album-art square behind an open panel.
+      const { useUi } = await import('@/state/ui');
+      const ui = useUi.getState();
+      if (ui.sidePanel === 'lyrics' || ui.sidePanel === 'up-next') ui.setSidePanel(null);
+      if (!ui.fullScreen) ui.setFullScreen(true);
+    }
     toast(other.isVideo ? 'Playing the video version.' : 'Playing the audio version.');
   } catch (error) {
     trackLog.w(`version switch failed: ${error instanceof Error ? error.message : String(error)}`, entry.track.videoId);

@@ -265,6 +265,11 @@ interface DesktopApi {
   windowControls?: WindowControls;
   window?: DesktopWindow;
   openExternal?(url: string): void;
+  companion?: {
+    getDevice(): Promise<{ serial: string; model: string } | null>;
+    connect(serial: string): Promise<{ ok: boolean; error?: string }>;
+    onDevice(callback: (device: { serial: string; model: string } | null) => void): () => void;
+  };
   /** Discord presence outcome for Copy log (desktop/src/main.ts). */
   discordStatus?(): Promise<DiscordDesktopStatus | null>;
   monochrome?: {

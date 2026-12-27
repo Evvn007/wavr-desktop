@@ -1,6 +1,7 @@
 ﻿import { lazy, Suspense, useEffect, useState } from 'react';
 import { AudioLines, ChevronRight, Gauge, Layers, Link2, Palette, PenTool, Quote, ShieldCheck } from 'lucide-react';
 import { config } from '@/config';
+import { flashSettingApplied } from '@/components/SettingFeedback';
 import { PageHeader } from '@/components/PageHeader';
 import { useAppleSettings, type MotionQuality } from '@/data/apple/motionArt';
 import { useArtworkMode, type ArtworkMode } from '@/data/artworkMode';
@@ -88,7 +89,10 @@ function SegmentedPills<T extends string>({
             type="button"
             role="radio"
             aria-checked={active}
-            onClick={() => onChange(option.value)}
+            onClick={() => {
+              onChange(option.value);
+              flashSettingApplied(`${label}: ${option.label}`);
+            }}
             className={`rounded-pill px-3 py-1 type-callout-emphasized transition-[background-color,color,box-shadow] duration-150 ${
               active
                 ? 'bg-page text-primary shadow-[0_1px_4px_rgb(0_0_0/0.22)]'

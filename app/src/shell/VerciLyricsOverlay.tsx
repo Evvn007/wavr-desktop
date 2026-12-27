@@ -82,7 +82,7 @@ export function VerciLyricsOverlay({
       }
     };
     sample();
-    const id = window.setInterval(sample, 45);
+    const id = window.setInterval(sample, 75);
     return () => window.clearInterval(id);
   }, [lines, offsetMs, paused, style]);
 
@@ -164,10 +164,10 @@ export function VerciLyricsOverlay({
           {tokens.map((tok, i) => (
             <span
               key={`${slice.index}-${i}`}
-              className={`mr-[0.26em] inline-block transition-[opacity,filter,transform] duration-280 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              className={`mr-[0.26em] inline-block transition-[opacity,filter,transform] duration-260 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 tok.active
-                  ? 'translate-y-0 opacity-100 blur-0'
-                  : 'translate-y-[2px] opacity-16 blur-[5px]'
+                  ? 'translate-y-0 scale-100 opacity-100 blur-0'
+                  : 'translate-y-[2px] scale-[0.97] opacity-18 blur-[3.5px]'
               }`}
             >
               {tok.text}

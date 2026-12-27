@@ -76,31 +76,22 @@ export function AmbientRimLight({ enabled }: { enabled: boolean }) {
       className="pointer-events-none absolute inset-0 z-1 overflow-hidden transition-opacity duration-700"
       style={style}
     >
-      {/* Primary sweeping radial aura */}
+      {/* Lightweight single static radial aura — opacity-only breathing (zero full-screen shadow/transform repaint) */}
       <div
-        className={`absolute inset-0 transition-opacity duration-1000 ${playing ? 'animate-[lumn-breathe_5.2s_ease-in-out_infinite]' : 'opacity-28'}`}
+        className={`absolute inset-0 transition-opacity duration-700 ${playing ? 'animate-[lumn-breathe_5.5s_ease-in-out_infinite]' : 'opacity-28'}`}
         style={{
           background:
-            'radial-gradient(64% 46% at 14% 2%, color-mix(in srgb, var(--rim-a) 34%, transparent), transparent 72%), ' +
-            'radial-gradient(64% 46% at 88% 98%, color-mix(in srgb, var(--rim-b) 30%, transparent), transparent 72%)',
+            'radial-gradient(64% 46% at 14% 2%, color-mix(in srgb, var(--rim-a) 28%, transparent), transparent 72%), ' +
+            'radial-gradient(64% 46% at 88% 98%, color-mix(in srgb, var(--rim-b) 24%, transparent), transparent 72%)',
         }}
       />
-      {/* Counter-phase opposite-corner sweep for organic living feel */}
+      {/* Clean hairline inner edge (no heavy 48px inset blur shadow over entire viewport) */}
       <div
-        className={`absolute inset-0 transition-opacity duration-1000 ${playing ? 'animate-[lumn-sweep_8.4s_ease-in-out_infinite_alternate]' : 'opacity-18'}`}
-        style={{
-          background:
-            'radial-gradient(50% 38% at 88% 6%, color-mix(in srgb, var(--rim-b) 24%, transparent), transparent 70%), ' +
-            'radial-gradient(50% 38% at 12% 94%, color-mix(in srgb, var(--rim-a) 22%, transparent), transparent 70%)',
-        }}
-      />
-      {/* Clean continuous perimeter light bezel */}
-      <div
-        className="absolute inset-0 rounded-[inherit] transition-shadow duration-700"
+        className="absolute inset-0 rounded-[inherit]"
         style={{
           boxShadow: playing
-            ? 'inset 0 0 48px color-mix(in srgb, var(--rim-a) 24%, transparent), inset 0 0 14px color-mix(in srgb, var(--rim-b) 20%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--rim-a) 22%, transparent)'
-            : 'inset 0 0 22px color-mix(in srgb, var(--rim-a) 10%, transparent), inset 0 0 0 1px rgba(255,255,255,0.06)',
+            ? 'inset 0 0 0 1px color-mix(in srgb, var(--rim-a) 24%, transparent)'
+            : 'inset 0 0 0 1px rgba(255,255,255,0.06)',
         }}
       />
     </div>
