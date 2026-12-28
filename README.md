@@ -1,54 +1,82 @@
 <div align="center">
 
-<img src="assets/logo.svg" alt="wavr" width="160" />
+<img src="assets/logo.svg" alt="wavr" width="148" />
 
-# wavr for Windows
+# wavr
 
 **Feel every frequency.**
 
-- Spotify is the catalogue — Home, Search and Library, just like the wavr Android app
-- Spotify login only, no YouTube login
-- Plays count on Spotify with the hidden background player
-- Lossless, including Monochrome
-- Animated artwork — Apple Music first, Spotify Canvas if that is not available
-- Synced lyrics that open when a song plays
-- Glass cards over an opaque window (the wallpaper never shows through), tinted by the album art
-- Automix and Karaoke models download on first use (Settings → Playback), not bundled in the installer
-- Discord Rich Presence card
-- Mini player — movable, hideable, music keeps playing
-- Stats and Replay
-- Updates inside the app, installs over the old version — no uninstall
+<br />
 
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge)](https://discord.gg/s6CJGhwfEP)
-[![Android app](https://img.shields.io/badge/Android-wavr-1DB954?style=for-the-badge)](https://github.com/flamex111/wavr/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/flamex111/wavr-desktop/total?style=for-the-badge&logo=github&label=Downloads&color=1DB954)](https://github.com/flamex111/wavr-desktop/releases)
+[![Latest Release](https://img.shields.io/github/v/release/flamex111/wavr-desktop?style=for-the-badge&color=09090b&labelColor=18181b&label=Release)](https://github.com/flamex111/wavr-desktop/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/flamex111/wavr-desktop/total?style=for-the-badge&color=09090b&labelColor=18181b&label=Downloads)](https://github.com/flamex111/wavr-desktop/releases)
+[![Android](https://img.shields.io/badge/Android-wavr-09090b?style=for-the-badge&labelColor=18181b)](https://github.com/flamex111/wavr/releases/latest)
+[![Discord](https://img.shields.io/badge/Discord-Join-09090b?style=for-the-badge&labelColor=18181b)](https://discord.gg/s6CJGhwfEP)
 
 </div>
 
+<br />
+
+## Features
+
+✦ **Spotify catalogue** &nbsp;Home, Search, and Library synced directly from your Spotify account. No YouTube login required.
+
+✦ **Play count sync** &nbsp;Listens count on Spotify through the quiet background player.
+
+✦ **Lossless audio** &nbsp;High fidelity playback with addon support, including Monochrome.
+
+✦ **Animated covers** &nbsp;Apple Music animated artwork first, with Spotify Canvas fallback.
+
+✦ **Synced lyrics** &nbsp;Classic, Cinema, Code, Aurora, Chat, and Celestial star trail modes.
+
+✦ **AutoMix and Karaoke** &nbsp;Beat matched DJ transitions and vocal models downloaded on first use inside Settings → Playback.
+
+✦ **Glass desktop UI** &nbsp;Opaque frosted surfaces tinted by the active album cover, with a subtle Winter northern lights theme.
+
+✦ **Mini player** &nbsp;Floating, movable, and hideable while music keeps playing.
+
+✦ **Discord presence** &nbsp;Live listening card with album artwork.
+
+✦ **Stats and Replay** &nbsp;Track your listening history inside the app.
+
+✦ **In app updates** &nbsp;New builds download and install directly over the current version.
+
+<br />
+
 ## Download
 
-- Get the latest Windows installer (`.exe` or `.msi`) from [Releases](https://github.com/flamex111/wavr-desktop/releases/latest)
-- The installer is unsigned, so Windows SmartScreen may warn on first run — **More info → Run anyway**
-- New versions show up inside the app and install over the old one
-- macOS and Linux builds are not in a release yet. A release workflow
-  (`.github/workflows/desktop-release.yml`) is prepared to build Windows,
-  macOS (`.dmg`) and Linux (`.AppImage`/`.deb`) installers with a combined
-  `SHA256SUMS` file and GitHub build-provenance attestation; until a
-  release actually contains those files, only Windows is supported.
+Grab the latest Windows installer (`.exe` or `.msi`) from [Releases](https://github.com/flamex111/wavr-desktop/releases/latest).
 
-## wavr by
+✦ Unsigned build, so Windows SmartScreen may show a prompt on first launch. Click **More info → Run anyway**.
 
-- [flamex111](https://github.com/flamex111) — developer
-- [ftgamer2](https://github.com/ftgamer2) — contributor
+✦ Updates arrive inside the app with no uninstall needed.
 
-## Build it yourself
+✦ macOS (`.dmg`) and Linux (`.AppImage` / `.deb`) release workflows are prepared in `.github/workflows/desktop-release.yml`. Official builds are currently Windows only until those assets are published.
 
-- Needs Node 22+ and pnpm
-- `pnpm install`
-- `pnpm --dir desktop typecheck`
-- Windows installers are built by the **Build wavr for Windows** GitHub Actions workflow; release installers for all three platforms come from **Desktop release installers** once it has run on a published release
+<br />
+
+## Build from source
+
+Requires **Node 22+** and **pnpm**.
+
+```bash
+pnpm install
+pnpm --dir app typecheck
+pnpm --dir desktop typecheck
+```
+
+Windows installers are built through the **Build wavr for Windows** GitHub Actions workflow. Cross platform bundles run through **Desktop release installers** on published releases.
+
+<br />
+
+## Credits
+
+✦ [flamex111](https://github.com/flamex111) · Creator & Developer
+
+✦ [ftgamer2](https://github.com/ftgamer2) · Contributor
+
+<br />
 
 ## Licence
 
-- GPL-3.0 — see [LICENSE](LICENSE)
-- Open-source credits are in [NOTICE.md](NOTICE.md) and in the app's licences screen
+Released under **GPL 3.0**. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) for open source credits.
