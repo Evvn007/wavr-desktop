@@ -229,15 +229,13 @@ contextBridge.exposeInMainWorld('wavrDesktop', {
     track: (
       track: {
         uri: string | null;
+        sourceVideoId?: string;
         playing: boolean;
         positionMs: number;
         nextUri?: string | null;
         rate?: number;
         shuffle?: boolean;
         repeat?: number;
-        queueUris?: string[];
-        queueIndex?: number;
-        contextUri?: string | null;
       } | null,
     ) => ipcRenderer.send('wavr-spotify-mirror:track', track),
     playState: (state: { playing: boolean; positionMs: number }) =>

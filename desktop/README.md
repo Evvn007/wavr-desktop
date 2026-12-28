@@ -57,6 +57,23 @@ A push to `main` or a pull request builds all three and keeps the installers as 
 
 The icon is `build/icon.png`, rendered from `app/public/favicon.svg` by `corepack pnpm --dir desktop icon`.
 
+## Windows protected playback
+
+The standard Windows preview uses the castLabs Electron fork. A successful
+Widevine availability check says the browser can request a licence. A
+Spotify HTTP 403 can still occur. The response alone does not identify
+whether the issue is account access, content availability or the client.
+
+For an approved production build, use the [castLabs EVS instructions](https://github.com/castlabs/electron-releases/wiki/EVS)
+to install the client and authenticate on the Windows build machine. After
+the normal dependency and icon setup, run `pnpm --dir desktop dist:windows:vmp`.
+This separate command creates the x64 app directory, signs and verifies
+the final executable with EVS, then packages that directory into both
+installers. It stops on any error. Use this only when authorized to send
+the package for signing. The usual preview build makes no EVS request.
+VMP signing is separate from Windows publisher signing and does not grant
+Spotify playback access.
+
 ## Code signing
 
 The Desktop workflow signs a published release by itself once the secrets for a platform exist. Until then that platform's installer is unsigned, exactly as before. Pushes, pull requests and *Run workflow* are never signed.

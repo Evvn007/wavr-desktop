@@ -254,6 +254,7 @@ function serveBridge(): void {
   // Whether the gateway fallback put a card up: when the local app answers
   // again, that card has to come down or the profile shows both.
   let gatewayCard = false;
+  let presenceTrack: Parameters<typeof activityOf>[0] | null = null;
   // Spotify card chosen (the default): never both cards, even between
   // presence pushes — the moment the mirror page lands and Discord's
   // real Spotify card goes up, a wavr fallback card comes down. Wavr
@@ -261,7 +262,7 @@ function serveBridge(): void {
   // explicit Spotify Background Player switch stops the Spotify card.
   // The renderer polls too; this is the backstop if it is busy/gone.
   const spotifyCardWatchdog = setInterval(() => {
-    if (!spotifyMirrorCardActive()) return;
+    if (!presenceTrack || !spotifyMirrorCardActive(presenceTrack)) return;
     if (lastDiscordOptions?.spotifyCard === false) return;
     if (lastDiscordPresence?.route !== 'gateway' && lastDiscordPresence?.route !== 'local-rpc') return;
     const options = lastDiscordOptions;
@@ -320,6 +321,7 @@ function serveBridge(): void {
       // keep the card from ever showing.
       const enabled = (await extensionStorage().get('discord.enabled'))['discord.enabled'] !== false;
       lastDiscordOptions = options;
+      presenceTrack = track;
       // Card preference is decoupled from counting: neither the Discord
       // toggle nor the Spotify-card toggle touches the mirror. The
       // Discord toggle controls the wavr card only (off: the real
@@ -342,7 +344,7 @@ function serveBridge(): void {
       // wavr push clears instead of publishing. Before the page lands
       // the wavr card is the fallback; with the wavr card chosen it
       // publishes and counting is left alone.
-      if (track && options.spotifyCard !== false && spotifyMirrorCardActive()) {
+      if (track && options.spotifyCard !== false && spotifyMirrorCardActive(track)) {
         lastDiscordPresence = { route: 'spotify', track: null, at: new Date().toISOString() };
         if (discordRpc.connected) await discordRpc.setActivity(null).catch(() => false);
         if (gatewayCard) {

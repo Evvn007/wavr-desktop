@@ -84,6 +84,13 @@ jobs:
       - name: Typecheck desktop
         run: pnpm --dir desktop typecheck
 
+      - name: Test Spotify playback and Discord card selection
+        env:
+          VITE_PARTY_SERVER_URL: https://example.invalid
+        run: |
+          pnpm --dir desktop exec vitest run src/spotifyPlaybackState.test.ts src/spotifyPlayMirror.test.ts src/spotifyCatchup.test.ts
+          pnpm --dir app exec vitest run src/playback/spotifyTrack.test.ts
+
       - name: Build app and package Windows installers
         env:
           # Fallback party host (same fallback the Android app ships) until

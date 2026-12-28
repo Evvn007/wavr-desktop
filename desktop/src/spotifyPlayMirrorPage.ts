@@ -398,8 +398,10 @@ const PAGE_SCRIPT = String.raw`
       if (/\/track-playback\//.test(urlStr)) result = replyWithoutAds(result);
       if (/\/track-playback\/v1\/devices\/[^/?]+\/state/.test(urlStr)) watchQueue(result);
       if (/\/widevine-license\/[^?]*\/license(?:\?|$)/.test(urlStr)) {
+        // Correlate the request with the current play. Never send query strings.
+        var requestedAt = Date.now();
         result.then(function (r) {
-          if (r && r.status === 403) post({ t: "licenceRefused", url: urlStr.slice(0, 200) });
+          if (r && r.status === 403) post({ t: "licenceRefused", url: urlStr.split("?")[0].slice(0, 200), requestedAt: requestedAt });
         }).catch(function () {});
       }
       if (registration) {

@@ -13,7 +13,7 @@ vi.mock('./configStore', () => ({
   configSet: () => {},
 }));
 
-const { aheadOfLocal, buildMirrorList, consoleMessageText, drmRetryDue, isLanded, isSpotifyCardActive, landWaitExpired, licenceRefused, mayControl, mirrorEnabledFromConfig, notLandedReason, NO_WIDEVINE_REASON, pagePositionAt, pageStateStale, parseSpotifyTrackUri, PAUSE_SCRIPT, playsOnAfterStop, rateLimitRetryMs, reassertBudget, refusedRetryMs, restarted, RESUME_SCRIPT, shouldAlign, startRefusalReason, stopsAtEnd, stopsBeforeStart, trackIdOfUri, untilStop, wentOnByItself, yieldedRetryDue } =
+const { aheadOfLocal, consoleMessageText, drmRetryDue, isLanded, isSpotifyCardActive, landWaitExpired, licenceRefused, mayControl, mirrorEnabledFromConfig, notLandedReason, NO_WIDEVINE_REASON, pagePositionAt, pageStateStale, parseSpotifyTrackUri, PAUSE_SCRIPT, playsOnAfterStop, rateLimitRetryMs, reassertBudget, refusedRetryMs, restarted, RESUME_SCRIPT, shouldAlign, startRefusalReason, stopsAtEnd, stopsBeforeStart, trackIdOfUri, untilStop, wentOnByItself, yieldedRetryDue } =
   await import('./spotifyPlayMirror');
 const { PLAY_COUNT_CONSOLE_PREFIX, spotifyPlayMirrorPageScript } = await import('./spotifyPlayMirrorPage');
 
@@ -200,7 +200,7 @@ describe('drmRetryDue', () => {
 describe('startRefusalReason', () => {
   it('classifies the refusals the mirror logs', () => {
     expect(startRefusalReason(401)).toContain('sign in');
-    expect(startRefusalReason(403)).toContain('pressing play in the page');
+    expect(startRefusalReason(403)).toContain('remote playback control');
     expect(startRefusalReason(404)).toContain('does not know the page device yet');
     expect(startRefusalReason(429)).toContain('rate-limited');
     expect(startRefusalReason(503)).toContain('server error');
@@ -348,7 +348,8 @@ describe('isSpotifyCardActive (a fact about the active device, not the card choi
   };
   it('is up only while the page really plays wavr\'s track as the active device', () => {
     expect(isSpotifyCardActive(active)).toBe(true);
-    expect(isSpotifyCardActive({ ...active, pageActive: null })).toBe(true);
+    expect(isSpotifyCardActive({ ...active, pageActive: null })).toBe(false);
+    expect(isSpotifyCardActive({ ...active, pageBuffering: true })).toBe(false);
     expect(isSpotifyCardActive({ ...active, landed: false })).toBe(false);
     expect(isSpotifyCardActive({ ...active, pagePaused: true })).toBe(false);
     expect(isSpotifyCardActive({ ...active, pageActive: false })).toBe(false);
@@ -389,6 +390,7 @@ describe('Spotishit PlayCountRules parity', () => {
   it('stopsBeforeStart pauses a stray third track but leaves the previous song alone', () => {
     expect(stopsBeforeStart('spotify:track:other', URI, LEFT, false, false)).toBe(true);
     expect(stopsBeforeStart(LEFT, URI, LEFT, false, false)).toBe(false);
+    expect(stopsBeforeStart(LEFT, URI, LEFT, false, false, false)).toBe(true);
     expect(stopsBeforeStart(URI, URI, LEFT, false, false)).toBe(false);
   });
 
@@ -419,28 +421,4 @@ describe('Spotishit PlayCountRules parity', () => {
     expect(script).toContain('setShuffle');
     expect(script).toContain('setRepeat');
   });
-
-  it('buildMirrorList slices 25 before / 75 after, filters invalid URIs, and preserves album/playlist context', () => {
-    const makeUri = (n: number) => `spotify:track:${String(n).padStart(22, '0')}`;
-    const queue = Array.from({ length: 120 }, (_, i) => makeUri(i));
-    const current = makeUri(40);
-    const list = buildMirrorList(current, queue, 40, 'spotify:album:1234567890123456789012');
-    expect(list).not.toBeNull();
-    expect(list!.contextUri).toBe('spotify:album:1234567890123456789012');
-    expect(list!.index).toBe(25);
-    expect(list!.tracks.length).toBe(101);
-    expect(list!.tracks[0]).toBe(makeUri(15));
-    expect(list!.tracks[25]).toBe(current);
-    expect(list!.tracks[100]).toBe(makeUri(115));
-
-    // Falls back to track URI when context is not an album or playlist.
-    const fallback = buildMirrorList(URI, ['invalid', URI, NEXT], 1, 'spotify:artist:1234567890123456789012');
-    expect(fallback).toEqual({ contextUri: URI, tracks: [URI, NEXT], index: 0 });
-
-    // Returns null when there are no valid surrounding tracks.
-    expect(buildMirrorList(URI, [URI], 0)).toBeNull();
-    expect(buildMirrorList(URI, [URI, 'bad'], 0)).toBeNull();
-  });
 });
-
-

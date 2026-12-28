@@ -289,6 +289,7 @@ interface DesktopApi {
     track(
       track: {
         uri: string | null;
+        sourceVideoId?: string;
         playing: boolean;
         positionMs: number;
         title?: string;
@@ -298,9 +299,6 @@ interface DesktopApi {
         rate?: number;
         shuffle?: boolean;
         repeat?: number;
-        queueUris?: string[];
-        queueIndex?: number;
-        contextUri?: string | null;
       } | null,
     ): void;
     playState(state: { playing: boolean; positionMs: number }): void;
@@ -390,6 +388,10 @@ export interface UpdateSnapshot {
 
 /** Where the Spotify play-count mirror stands (desktop/src/spotifyPlayMirror.ts). */
 export interface SpotifyMirrorSnapshot {
+  sourceVideoId?: string | null;
+  failure?: 'licence' | 'control' | 'wrong-track' | null;
+  failedPageUri?: string | null;
+  pageBuffering?: boolean | null;
   enabled: boolean;
   status: 'off' | 'needs-login' | 'idle' | 'loading' | 'counting' | 'paused' | 'error';
   uri: string | null;

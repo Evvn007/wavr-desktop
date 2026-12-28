@@ -8,7 +8,7 @@
 
 - Spotify is the catalogue — Home, Search and Library, just like the wavr Android app
 - Spotify login only, no YouTube login
-- Plays count on Spotify with the hidden background player
+- Spotify playback status and a link to open the selected song in Spotify if playback fails. Spotify determines which streams count.
 - Lossless, including Monochrome
 - Animated artwork — Apple Music first, Spotify Canvas if that is not available
 - Synced lyrics that open when a song plays

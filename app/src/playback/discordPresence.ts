@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import type { DiscordNowPlaying } from '@wavr/shared/bridge';
 import { config } from '@/config';
-import { desktop } from '@/desktop';
+import { desktop, type SpotifyMirrorSnapshot } from '@/desktop';
+import { currentSpotifyId, preferSpotifyCard } from './spotifyTrack';
 import { getBridge } from '@/extension/bridge';
 import { useDiscord, useDiscordOptions } from '@/extension/useDiscord';
 import { sizedArtwork } from '@/lib/artwork';
@@ -23,7 +24,7 @@ import { discordAudioQualityLine } from '@/shell/discordQuality';
 /** Discord draws the sleeve at about 96 dp; 480 px covers it on any density (DiscordRPC.ART_PX). */
 const ART_PX = 480;
 
-function nowPlaying(): DiscordNowPlaying | null {
+function nowPlaying(snapshot: SpotifyMirrorSnapshot | null): DiscordNowPlaying | null {
   const { nowPlaying: np, queue, index } = usePlayer.getState();
   const audio = getAudio();
   if (!np) return null;
@@ -31,7 +32,7 @@ function nowPlaying(): DiscordNowPlaying | null {
   const sec = getActiveExclusivePlayheadSec() ?? audio?.currentTime ?? 0;
   return {
     videoId: np.videoId,
-    spotifyId: np.spotifyId ?? queue[index]?.track.spotifyId ?? null,
+    spotifyId: currentSpotifyId(np, queue[index]?.track, snapshot),
     title: np.title,
     artist: np.artist,
     album: queue[index]?.track.album?.name ?? null,
@@ -54,16 +55,12 @@ export function startPublisher(): () => void {
   let retries = 0;
   /** A push asked to be fresh (a seek, a resume) and not yet sent: a seek buffers before it plays again. */
   let forced = false;
-  /**
-   * Discord's real Spotify card is up (the mirror page is playing as the
-   * active Spotify device). While it is, and the Spotify card is chosen
-   * (the default), the wavr card stays down. With the wavr card chosen
-   * it publishes beside the Spotify card: the card choice never stops
-   * counting. The main process enforces the same rule; this poll is
-   * what clears the wavr card promptly when the page lands and brings
-   * the fallback back promptly when the Spotify card goes down.
-   */
-  let spotifyCardActive = false;
+  let snapshot: SpotifyMirrorSnapshot | null = null;
+  let pollId = 0;
+  const active = () => {
+    const s = usePlayer.getState();
+    return preferSpotifyCard(snapshot, s.nowPlaying, s.queue[s.index]?.track);
+  };
 
   const publish = () => {
     const { status } = usePlayer.getState();
@@ -86,13 +83,13 @@ export function startPublisher(): () => void {
       return;
     }
     if (status !== 'playing') return; // loading or buffering: wait for the music
-    if (options.spotifyCard !== false && spotifyCardActive) {
+    if (options.spotifyCard !== false && active()) {
       if (sent === 'spotify') return;
       sent = 'spotify';
       void bridge.call('discord.presence', { track: null, options }).catch(() => (sent = null));
       return;
     }
-    const track = nowPlaying();
+    const track = nowPlaying(snapshot);
     if (!track) return;
     // The quality is part of the identity: a lossless upgrade of the same
     // track is a different card, and the phone republishes for it too.
@@ -134,9 +131,16 @@ export function startPublisher(): () => void {
   const offPlayer = usePlayer.subscribe((state, before) => {
     // The decks are made on the first play, and a crossfade swaps them: follow the element, not the counter.
     if (getAudio() !== audio) bindAudio();
+    if (state.nowPlaying?.videoId !== before.nowPlaying?.videoId ||
+        state.nowPlaying?.spotifyId !== before.nowPlaying?.spotifyId || state.index !== before.index) {
+      pollId++;
+      snapshot = null;
+    }
     if (
       state.nowPlaying?.videoId !== before.nowPlaying?.videoId ||
       state.nowPlaying?.spotifyId !== before.nowPlaying?.spotifyId ||
+      state.index !== before.index ||
+      state.queue[state.index]?.track.spotifyId !== before.queue[before.index]?.track.spotifyId ||
       state.status !== before.status
     ) {
       // Track switch, resolved Spotify link, or resume: send fresh timestamps promptly.
@@ -158,15 +162,14 @@ export function startPublisher(): () => void {
   const mirrorPoll = setInterval(() => {
     const mirror = desktop?.spotifyMirror;
     if (!mirror) return;
-    void mirror
-      .state()
-      .then((snap) => {
-        const active = !!snap && snap.status === 'counting' && snap.landed && snap.pageActive !== false && !snap.pagePaused;
-        if (active === spotifyCardActive) return;
-        spotifyCardActive = active;
-        soon(true);
-      })
-      .catch(() => undefined);
+    const request = ++pollId;
+    void mirror.state().catch(() => null).then((snap) => {
+      if (request !== pollId) return;
+      const wasActive = active();
+      const oldUri = snapshot?.uri;
+      snapshot = snap;
+      if (active() !== wasActive || oldUri !== snapshot?.uri) soon(true);
+    });
   }, 1_000);
   soon(true);
   // Republish every 30 s while playing: Discord opened mid-song (or a
@@ -177,6 +180,7 @@ export function startPublisher(): () => void {
 
   return () => {
     clearInterval(republish);
+    pollId++;
     clearInterval(mirrorPoll);
     clearTimeout(timer);
     offPlayer();

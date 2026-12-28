@@ -19,6 +19,8 @@ import { lookupLyrics, type LyricsResult } from '@/lyrics/repository';
 import { adjustedLyricsPositionMs, useLyricsSettings } from '@/lyrics/settings';
 import { queryClient } from '@/lib/queryClient';
 import type { QueueSource } from '@/playback/queue/timeline';
+import { openCurrentInSpotify } from '@/playback/openSpotify';
+import { spotifyHandoffUrl, spotifyMirrorUri } from '@/playback/spotifyTrack';
 import { trackLog } from '@/playback/trackLog';
 import { artistPageFor, resolveAlbumHref } from '@/shell/nowPlayingLinks';
 import {
@@ -200,25 +202,7 @@ function capturePlaybackSnapshot(
   };
 }
 
-/**
- * The Spotify track URI for what is playing, when it is known: the row's
- * Spotify id (a Spotify playlist row matched to YouTube Music keeps it,
- * data/spotify/api.ts), or a pending Spotify row's `spotify:<id>` videoId.
- * A plain YouTube/local row has none here; the caller resolves its
- * Spotify counterpart (data/spotify/api.ts) before reporting it.
- */
-export function spotifyMirrorUri(
-  nowPlaying: { videoId: string; spotifyId?: string | null; aliasVideoIds?: string[] } | null,
-  entryTrack?: { spotifyId?: string | null } | null,
-): string | null {
-  const id = nowPlaying?.spotifyId ?? entryTrack?.spotifyId ?? null;
-  if (id && /^[A-Za-z0-9]{22}$/.test(id)) return `spotify:track:${id}`;
-  for (const videoId of [nowPlaying?.videoId, ...(nowPlaying?.aliasVideoIds ?? [])]) {
-    const pending = videoId ? /^spotify:([A-Za-z0-9]{22})$/.exec(videoId) : null;
-    if (pending) return `spotify:track:${pending[1]}`;
-  }
-  return null;
-}
+export { spotifyMirrorUri } from '@/playback/spotifyTrack';
 
 export interface MiniLyricWord {
   text: string;
@@ -894,6 +878,9 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
     // A YouTube/local row has no Spotify id: resolve its Spotify
     // counterpart (same matcher as Canvas) or the mirror never starts
     // for anything not begun from a Spotify playlist.
+    let disposed = false;
+    let startedVideoId: string | null = null;
+    let offeredHandoff = false;
     const resolving = new Set<string>();
     // The videoId the mirror was last told "nothing" for, so the 5s tick
     // does not re-stop it (and re-pause the hidden page) forever.
@@ -901,6 +888,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
     const stopOnce = (videoId: string | null) => {
       if (stoppedFor === videoId && videoId !== null) return;
       stoppedFor = videoId;
+      startedVideoId = null;
       mirror.track(null);
     };
     // Counterparts resolved here, so a later tick/status flip re-sends the
@@ -914,31 +902,20 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         stopOnce(null);
         return;
       }
-      // Loading counts as intent to play: the hidden page gets its shell
-      // loading and the start sent while wavr buffers, instead of only
-      // being told once the first note is already out. A pause during
-      // loading flips this back through the status subscription below.
-      const playing = s.status === 'playing' || s.status === 'buffering' || s.status === 'loading';
+      // Do not start Spotify on a speculative selection or a slow load.
+      // Existing audio can buffer briefly during a seek.
+      const playing = s.status === 'playing' || (s.status === 'buffering' && startedVideoId === np.videoId);
+      if (!playing && startedVideoId !== np.videoId) {
+        stopOnce(np.videoId);
+        return;
+      }
+      if (playing) startedVideoId = np.videoId;
       const nextTrack = s.queue[s.index + 1]?.track ?? null;
       const nextUri = nextTrack
         ? (spotifyMirrorUri({ videoId: nextTrack.videoId, spotifyId: nextTrack.spotifyId }, nextTrack) ?? null)
         : null;
       const rate = getAudio()?.playbackRate ?? 1;
       const repeatMode = s.repeat === 'all' ? 1 : s.repeat === 'one' ? 2 : 0;
-      const buildQueueSlice = (currentUri: string) => {
-        const start = Math.max(0, s.index - 25);
-        const end = Math.min(s.queue.length, s.index + 76);
-        const uris: string[] = [];
-        let queueIndex = -1;
-        for (let i = start; i < end; i++) {
-          const t = s.queue[i]?.track;
-          const u = i === s.index ? currentUri : t ? spotifyMirrorUri({ videoId: t.videoId, spotifyId: t.spotifyId }, t) : null;
-          if (!u) continue;
-          if (i === s.index) queueIndex = uris.length;
-          uris.push(u);
-        }
-        return queueIndex >= 0 && uris.length > 1 ? { queueUris: uris, queueIndex } : {};
-      };
       const uri =
         spotifyMirrorUri(np, s.queue[s.index]?.track) ??
         (resolvedIds.has(np.videoId) ? `spotify:track:${resolvedIds.get(np.videoId)}` : null);
@@ -946,6 +923,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         stoppedFor = null;
         mirror.track({
           uri,
+          sourceVideoId: np.videoId,
           playing,
           positionMs: positionMs(),
           title: np.title || undefined,
@@ -955,21 +933,16 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
           rate,
           shuffle: s.shuffle,
           repeat: repeatMode,
-          ...buildQueueSlice(uri),
         });
         return;
       }
-      // Stop the previous song counting while this one's counterpart is
-      // looked up; it starts again below if a counterpart is found. The
-      // lookup runs from the moment the track is known (loading/paused
-      // included), not only once it is playing: gating on playing meant
-      // a track that resolved its Spotify id late, or started paused,
-      // never reached the mirror at all (idle, no track, page never
-      // started).
+      // Drop the previous row while this lookup runs. On completion
+      // pushTrack reads live state again, including any newer catalogue ID.
       stopOnce(np.videoId);
       if (resolving.has(np.videoId)) return;
       resolving.add(np.videoId);
-      const entryTrack = s.queue[s.index]?.track;
+      const candidate = s.queue[s.index]?.track;
+      const entryTrack = candidate?.videoId === np.videoId ? candidate : null;
       void import('@/data/spotify/api')
         .then(({ resolveSpotifyCounterpartId }) =>
           resolveSpotifyCounterpartId({
@@ -985,42 +958,10 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         )
         .then((id) => {
           resolving.delete(np.videoId);
-          if (id) resolvedIds.set(np.videoId, id);
-          const cur = usePlayer.getState();
-          if (cur.nowPlaying?.videoId !== np.videoId) return;
-          if (id) {
-            stoppedFor = null;
-            const curUri = `spotify:track:${id}`;
-            const curNext = cur.queue[cur.index + 1]?.track ?? null;
-            const start = Math.max(0, cur.index - 25);
-            const end = Math.min(cur.queue.length, cur.index + 76);
-            const uris: string[] = [];
-            let queueIndex = -1;
-            for (let i = start; i < end; i++) {
-              const t = cur.queue[i]?.track;
-              const u = i === cur.index ? curUri : t ? spotifyMirrorUri({ videoId: t.videoId, spotifyId: t.spotifyId }, t) : null;
-              if (!u) continue;
-              if (i === cur.index) queueIndex = uris.length;
-              uris.push(u);
-            }
-            mirror.track({
-              uri: curUri,
-              playing: cur.status === 'playing' || cur.status === 'buffering' || cur.status === 'loading',
-              positionMs: positionMs(),
-              title: np.title || undefined,
-              artist: np.artist || undefined,
-              durationMs: np.durationSec > 0 ? Math.round(np.durationSec * 1000) : undefined,
-              nextUri: curNext
-                ? (spotifyMirrorUri({ videoId: curNext.videoId, spotifyId: curNext.spotifyId }, curNext) ?? null)
-                : null,
-              rate: getAudio()?.playbackRate ?? 1,
-              shuffle: cur.shuffle,
-              repeat: cur.repeat === 'all' ? 1 : cur.repeat === 'one' ? 2 : 0,
-              ...(queueIndex >= 0 && uris.length > 1 ? { queueUris: uris, queueIndex } : {}),
-            });
-          } else {
-            stopOnce(np.videoId);
-          }
+          if (disposed || !id || !/^[A-Za-z0-9]{22}$/.test(id)) return;
+          resolvedIds.set(np.videoId, id);
+          if (resolvedIds.size > 200) resolvedIds.delete(resolvedIds.keys().next().value!);
+          if (usePlayer.getState().nowPlaying?.videoId === np.videoId) pushTrack();
         })
         .catch((error: unknown) => {
           resolving.delete(np.videoId);
@@ -1048,11 +989,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         if (s.nowPlaying && s.status === 'playing' && prev.status !== 'playing' && prev.status !== 'buffering') {
           useUi.getState().setSidePanel('lyrics');
         }
-        // Every status flip goes through pushTrack, pause included: a
-        // track whose Spotify counterpart was never resolved (started
-        // paused) has no uri in the main process, so a bare playState
-        // resumed nothing, and a pause must not cancel a lookup that is
-        // about to hand the mirror its track.
+        // Send the current identity with each play/pause transition.
         pushTrack();
       }
     });
@@ -1060,9 +997,24 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
     // The alignment tick: fresh position for the main process while playing.
     const timer = setInterval(() => {
       const status = usePlayer.getState().status;
-      if (status === 'playing' || status === 'buffering') pushTrack();
+      if (status !== 'playing' && status !== 'buffering') return;
+      pushTrack();
+      // Offer once per failure episode. Settings keeps the same action available.
+      void mirror.state().then((snap) => {
+        if (disposed || !snap) return;
+        if (snap.status === 'counting') offeredHandoff = false;
+        const { nowPlaying, queue, index } = usePlayer.getState();
+        const uri = snap.uri;
+        if (offeredHandoff || !uri || !snap.failure || !spotifyHandoffUrl(snap, nowPlaying, queue[index]?.track)) return;
+        offeredHandoff = true;
+        toast('Spotify playback stopped. Playing in wavr.', {
+          label: 'Open Spotify',
+          run: () => void openCurrentInSpotify(uri),
+        }, 8_000);
+      }).catch(() => {});
     }, SAVE_INTERVAL_MS);
     return () => {
+      disposed = true;
       unsubPlayer();
       unsubSeek();
       clearInterval(timer);

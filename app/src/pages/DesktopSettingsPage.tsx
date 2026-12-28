@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { desktop, useDesktopSettings, useSetDesktopSettings, type SpotifyCatchupSnapshot } from '@/desktop';
 import { useLyricsSettings } from '@/lyrics/settings';
 import { Toggle } from './IntegrationSettings';
+import { SpotifyMirrorControl } from './SpotifyMirrorControl';
 import { settingsUi } from './settingsStyles';
 
 /** Desktop app window and tray/menu bar behaviour. */
@@ -14,31 +15,6 @@ export default function DesktopSettingsPage() {
   const overlayShadow = useLyricsSettings((s) => s.overlayShadow);
   const setOverlayShadow = useLyricsSettings((s) => s.setOverlayShadow);
   const mac = desktop?.platform === 'darwin';
-  const [mirror, setMirror] = useState<boolean | null>(null);
-  const [mirrorStatus, setMirrorStatus] = useState<string>('');
-  useEffect(() => {
-    const read = () =>
-      void desktop?.spotifyMirror?.state().then((s) => {
-        if (!s) return;
-        setMirror(s.enabled);
-        setMirrorStatus(
-          s.status === 'counting'
-            ? 'Counting now — the hidden Spotify player is playing this song.'
-            : s.status === 'needs-login'
-              ? 'Not counting: sign in to Spotify in wavr first.'
-              : s.status === 'error'
-                ? `Not counting: ${s.lastError ?? 'Spotify page would not start.'}`
-                : s.status === 'loading'
-                  ? 'Starting the hidden Spotify player…'
-                  : s.deviceRegistered
-                    ? 'In Spotify Connect as Web Player (Chrome): the next play will be mirrored and stay the active device.'
-                    : 'Ready: the next play will be mirrored.',
-        );
-      });
-    read();
-    const t = setInterval(read, 3000);
-    return () => clearInterval(t);
-  }, []);
 
   return (
     <div className={settingsUi.centered}>
@@ -127,17 +103,7 @@ export default function DesktopSettingsPage() {
         {(desktop?.spotifyMirror || desktop?.spotifyCatchup) && (
           <h2 className={settingsUi.sectionHeader}>Spotify Integration</h2>
         )}
-        {desktop?.spotifyMirror && (
-          <section className={settingsUi.group}>
-            <Toggle
-              label="Spotify Background Player"
-              detail={`Plays the same song muted in a hidden Spotify web player, so Spotify counts your listening. Appears in Spotify Connect as Web Player (Chrome). This is the counting switch: the Discord card choice never turns it off. ${mirrorStatus}`}
-              icon={<Monitor size={18} />}
-              checked={mirror ?? true}
-              onChange={(on) => { setMirror(on); void desktop?.spotifyMirror?.setEnabled(on); }}
-            />
-          </section>
-        )}
+        <SpotifyMirrorControl label="Spotify Background Player" />
         {desktop?.spotifyCatchup && <SpotifyCatchupSection />}
       </div>
     </div>
@@ -216,7 +182,7 @@ function SpotifyCatchupSection() {
       ))}
       <Toggle
         label="Spotify Catchup"
-        detail="Plays the background player misses are kept and sent later, for as long as you listened. Never twice."
+        detail="Keeps missed plays for later. Playback restrictions and wrong tracks pause Catchup until Spotify plays the correct song again."
         icon={<Monitor size={18} />}
         checked={snap?.enabled ?? true}
         onChange={(on) => apply(api.setEnabled(on))}

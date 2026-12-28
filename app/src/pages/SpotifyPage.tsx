@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { SpotifyMirrorControl } from './SpotifyMirrorControl';
 import { SiSpotify } from 'react-icons/si';
 import { PageHeader } from '@/components/PageHeader';
-import { desktop } from '@/desktop';
 import { useSpotifyCatalogue } from '@/data/spotify/catalogue';
 import { Toggle } from './IntegrationSettings';
 import { settingsUi } from './settingsStyles';
@@ -22,44 +21,12 @@ import { seeAllGrid } from './pageStyles';
 function CatalogueToggles() {
   const on = useSpotifyCatalogue((s) => s.on);
   const setOn = useSpotifyCatalogue((s) => s.setOn);
-  const [mirror, setMirror] = useState<boolean | null>(null);
-  const [status, setStatus] = useState('');
-  useEffect(() => {
-    const read = () =>
-      void desktop?.spotifyMirror
-        ?.state()
-        .then((s) => {
-          if (!s) return;
-          setMirror(s.enabled);
-          setStatus(
-            s.status === 'counting'
-              ? 'Counting this play on Spotify.'
-              : s.status === 'needs-login'
-                ? 'Sign in to Spotify first.'
-                : s.status === 'error'
-                  ? `Not counting: ${s.lastError ?? 'Spotify page would not start.'}`
-                  : s.status === 'loading'
-                    ? 'Starting the hidden Spotify player…'
-                    : s.status === 'paused'
-                      ? 'Paused with wavr; resumes when you play.'
-                      : s.status === 'off'
-                        ? 'Off: plays are not mirrored to Spotify.'
-                        : 'Ready: the next play will be mirrored.',
-          );
-        })
-        .catch(() => setStatus('Could not read the mirror state.'));
-    read(); const t = setInterval(read, 3000); return () => clearInterval(t);
-  }, []);
   return (
     <div className="mx-(--body-gutter) mb-4 flex flex-col gap-3">
       <section className={settingsUi.group}>
         <Toggle label="Spotify is the catalogue" detail="Home, Search and Library come from Spotify. Convert plays the artist's official video." icon={<SiSpotify size={18} />} checked={on} onChange={setOn} />
       </section>
-      {desktop?.spotifyMirror && (
-        <section className={settingsUi.group}>
-          <Toggle label="Mirror plays to Spotify" detail={`Plays the same track muted in a hidden Spotify Web Player so Spotify registers the listen and Recently played counts it. ${status}`} icon={<SiSpotify size={18} />} checked={mirror ?? true} disabled={mirror === null} onChange={(v) => { setMirror(v); void desktop?.spotifyMirror?.setEnabled(v).then((s) => { if (s) setMirror(s.enabled); }).catch(() => setMirror(!v)); }} />
-        </section>
-      )}
+      <SpotifyMirrorControl label="Mirror plays to Spotify" />
     </div>
   );
 }

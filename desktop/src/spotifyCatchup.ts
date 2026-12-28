@@ -279,7 +279,11 @@ export function catchupOnLocal(report: CatchupLocalReport): void {
     return;
   }
   const at = Date.now();
-  if (report.playing) lastListeningAt = at;
+  if (report.playing) {
+    lastListeningAt = at;
+    // Stop a pending or active replay before the new local track takes over.
+    if (replay) stopReplay('you started listening', 0, false);
+  }
   const trackId = report.uri.replace('spotify:track:', '');
   if (!listen || listen.uri !== report.uri) {
     finishListen();
@@ -319,6 +323,21 @@ export function catchupOnLocal(report: CatchupLocalReport): void {
   listen.lastPositionMs = report.positionMs;
   listen.lastTickAt = at;
   listen.wasCounting = report.pageCounting;
+}
+
+// A licence denial or a wrong track is not an offline listen. Keep pending
+// items intact, but do not let the idle timer restart a failed Web Player.
+let playbackBlocked = false;
+
+export function catchupPlaybackBlocked(uri: string | null): void {
+  playbackBlocked = true;
+  if (listen && listen.uri === uri) listen.excluded = true;
+  pageState = null;
+  if (replay) stopReplay('Spotify playback unavailable', 0, false);
+}
+
+export function catchupPlaybackRestored(): void {
+  playbackBlocked = false;
 }
 
 /** The mirror gave up on this track: the listen is kept, not excluded. */
@@ -426,6 +445,7 @@ export function catchupSetMetered(value: boolean): void {
 function blocker(manual: boolean): string | null {
   if (!catchupEnabled()) return 'Spotify Catchup is off';
   if (host && !host.mirrorEnabled()) return 'Count plays on Spotify is off';
+  if (playbackBlocked) return 'Waiting for Spotify playback to recover';
   if (host?.listening()) return 'Waiting while you listen';
   if (!manual && Date.now() - lastListeningAt < CATCHUP_RULES.idleWaitMs && lastListeningAt > 0) {
     return 'Waiting while you listen';
@@ -513,6 +533,7 @@ async function startReplay(entry: CatchupEntry, total: number): Promise<void> {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
+    if (replay?.entry !== entry) return;
     host.ensurePage();
   }
   if (!replay || replay.entry !== entry || !host) return;

@@ -722,13 +722,14 @@ export async function formatStatusLogLines(): Promise<string[]> {
   else if (!mirror) lines.push('Spotify mirror: could not read state');
   else
     lines.push(
-      `Spotify mirror: ${mirror.enabled ? 'enabled' : 'disabled'}, status=${mirror.status}, web player ${mirror.status === 'counting' ? 'landed on the track (counting)' : mirror.landed ? 'landed on the track (paused)' : 'not landed yet'}${mirror.ad ? ', ad playing' : ''}`,
+      `Spotify mirror: ${mirror.enabled ? 'enabled' : 'disabled'}, status=${mirror.status}, web player ${mirror.status === 'counting' ? 'playing matching track (count unverified)' : mirror.failure ? 'stopped' : mirror.landed ? 'on the track (paused)' : 'waiting for matching playback'}${mirror.ad ? ', ad playing' : ''}`,
       `Spotify mirror track: ${mirror.uri ?? 'none'}${mirror.lastError ? `, error: ${mirror.lastError}` : ''}`,
+      ...(mirror.failure ? [`Spotify mirror failure: ${mirror.failure}, last page track=${mirror.failedPageUri ?? 'none'}`] : []),
       ...(mirror.landed
         ? []
         : [
             `Spotify mirror reason: ${mirror.reason ?? 'not reported by this build'}`,
-            `Spotify mirror page: drm=${mirror.drmSupported ?? 'unknown'}, services=${mirror.pageReady ?? 'unknown'}, device=${mirror.deviceRegistered ?? 'unknown'}, starts=${mirror.starts ?? 'unknown'}, pageTrack=${mirror.pageUri ?? 'none'}, pagePaused=${mirror.pagePaused ?? 'unknown'}, pageActive=${mirror.pageActive ?? 'unknown'}`,
+            `Spotify mirror page: drm=${mirror.drmSupported ?? 'unknown'}, services=${mirror.pageReady ?? 'unknown'}, device=${mirror.deviceRegistered ?? 'unknown'}, starts=${mirror.starts ?? 'unknown'}, pageTrack=${mirror.pageUri ?? 'none'}, pagePaused=${mirror.pagePaused ?? 'unknown'}, pageActive=${mirror.pageActive ?? 'unknown'}, buffering=${mirror.pageBuffering ?? 'unknown'}`,
           ]),
     );
   const discord = discordSnapshot();

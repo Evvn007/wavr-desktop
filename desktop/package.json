@@ -2,7 +2,7 @@
   "name": "wavr-desktop",
   "productName": "wavr",
   "private": true,
-  "version": "1.11.32",
+  "version": "1.11.33",
   "description": "wavr for Windows, macOS and Linux",
   "author": "flamex111",
   "homepage": "https://github.com/flamex111/wavr-desktop",
@@ -13,6 +13,7 @@
     "start": "node scripts/build.mjs && electron .",
     "dev": "node scripts/build.mjs && electron . --dev",
     "dist": "node scripts/build.mjs --with-app && electron-builder --publish never",
+    "dist:windows:vmp": "node scripts/build.mjs --with-app && electron-builder --win dir --x64 --publish never && python -m castlabs_evs.vmp --no-ask sign-pkg release/win-unpacked && python -m castlabs_evs.vmp --no-ask verify-pkg release/win-unpacked && electron-builder --win msi nsis --x64 --prepackaged release/win-unpacked --publish never",
     "typecheck": "tsc -p .",
     "test": "vitest run --passWithNoTests",
     "icon": "node scripts/icon.mjs"
