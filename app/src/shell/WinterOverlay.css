@@ -1,0 +1,84 @@
+:root { --winter-logo-start: #17536d; --winter-logo-end: #276777; }
+:root[data-theme='dark'] { --winter-logo-start: #a2f4ee; --winter-logo-end: #b1c5ff; }
+/* The sky lives under the content. Only the sparse snow passes over artwork. */
+.winter-sky {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 75% 0%, #82e6d447, transparent 50%),
+    radial-gradient(ellipse at 25% 100%, #a5c6ff66, transparent 60%),
+    #e8f1f7;
+}
+:root[data-theme='dark'] .winter-sky {
+  background:
+    radial-gradient(ellipse at 72% -18%, #134053, transparent 58%),
+    radial-gradient(ellipse at 95% 110%, #17233c, transparent 53%),
+    linear-gradient(138deg, #080f1a, #060910 66%);
+}
+.winter-veil {
+  position: absolute;
+  width: 118%;
+  left: -9%;
+  top: -3%;
+  height: clamp(240px, 51vh, 620px);
+  opacity: .38;
+  animation: winter-glide 24s ease-in-out infinite alternate;
+}
+:root[data-theme='dark'] .winter-veil { opacity: .85; }
+.winter-veil + .winter-veil {
+  height: clamp(190px, 37vh, 490px);
+  animation-duration: 33s;
+  animation-direction: alternate-reverse;
+}
+@keyframes winter-glide {
+  from { transform: translate3d(-5%, -3%, 0) scaleY(.94); }
+  to { transform: translate3d(5%, 1%, 0) scaleY(1.07); }
+}
+.winter-sky[data-still] canvas { animation: none; }
+.winter-sky[data-paused] canvas { animation-play-state: paused; }
+.winter-dust {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: 100%;
+  height: 100%;
+  animation: winter-arrive 900ms ease-out both;
+}
+@keyframes winter-arrive { from { opacity: 0; } to { opacity: 1; } }
+.winter-rim {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  box-shadow: inset 0 1px 0 #e2fcff59, 0 6px 32px #60cdff12;
+}
+.winter-rim::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(115deg, #8df6eec4, #a5d9ff12 34%, #c6dfff08 58%, #afbaff96);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+.winter-rim::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 11%;
+  width: 34%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #ebffff, transparent);
+  box-shadow: 0 1px 12px #9cf6ff59;
+}
+@media (prefers-reduced-motion: reduce) {
+  .winter-dust, .winter-veil { animation: none; }
+}
+@media (max-width: 640px) {
+  .winter-veil { width: 145%; left: -22%; }
+}

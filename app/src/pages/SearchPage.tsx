@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { History, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import { searchAddons } from '@/addons/resolve';
 import { addonName, ensureAddonsLoaded, useAddons } from '@/addons/store';
 import { TrackList } from '@/components/music/TrackList';
@@ -211,7 +211,7 @@ function RecentSearches({
 
 function ResultsSkeleton() {
   return (
-    <div aria-busy="true">
+    <div className="search-skeleton" aria-busy="true">
       <div className={sectionTitle}>
         <SkeletonLine lineHeight={22} fontSize={17} width={130} />
       </div>
@@ -246,10 +246,11 @@ function Results({ query }: { query: string }) {
   const results = search.data;
   const shelves = shelvesFor(results);
   if (!results.top.length && !shelves.length) {
+    if (search.isFetching) return <ResultsSkeleton />;
     return <EmptyState title="No Results" detail={`Try a new search for something other than “${query}”.`} />;
   }
   return (
-    <>
+    <div className="search-reveal" aria-busy={search.isPlaceholderData}>
       {results.top.length > 0 && (
         <section aria-label="Top Results">
           <h2 className={sectionTitle}>Top Results</h2>
@@ -261,13 +262,18 @@ function Results({ query }: { query: string }) {
         </section>
       )}
       <Shelves shelves={shelves} />
-    </>
+    </div>
   );
 }
 
 function SpotifyResults({ query, full }: { query: string; full: boolean }) {
   const search = useSpotifySearch(query, !full);
   const rows = useSpotifyTrackRows(`search:${query}`, search.data?.tracks, 3);
+  // A deliberate submit should retry previously failed rows, even for identical text.
+  const retryRows = rows.retry;
+  useEffect(() => {
+    if (full && !search.isPlaceholderData) retryRows();
+  }, [full, retryRows, search.isPlaceholderData]);
   // Coming back to the window re-matches rows that settled missing
   // while YouTube search was busy.
   useEffect(() => {
@@ -287,15 +293,17 @@ function SpotifyResults({ query, full }: { query: string; full: boolean }) {
     );
   if (!search.data) return <ResultsSkeleton />;
   const { albums, artists, playlists } = search.data;
-  if (!search.data.tracks.length && !albums.length && !artists.length && !playlists.length)
+  if (!search.data.tracks.length && !albums.length && !artists.length && !playlists.length) {
+    if (search.isFetching) return <ResultsSkeleton />;
     return <EmptyState title="No Results" detail={`Spotify has nothing for “${query}”.`} />;
+  }
   const shelves = ([
     artists.length ? { title: 'Artists', strapline: null, layout: 'circle' as const, items: artists.map(entryToItem), seeAll: null } : null,
     albums.length ? { title: 'Albums', strapline: null, layout: 'square' as const, items: albums.map(entryToItem), seeAll: null } : null,
     playlists.length ? { title: 'Playlists', strapline: null, layout: 'square' as const, items: playlists.map(entryToItem), seeAll: null } : null,
   ] as (Shelf | null)[]).filter((s): s is Shelf => !!s);
   return (
-    <>
+    <div className="search-reveal" aria-busy={search.isPlaceholderData}>
       {rows.rows.length > 0 && (
         <section aria-label="Songs" className="mt-3 min-w-0">
           <h2 className={sectionTitle}>Songs</h2>
@@ -317,7 +325,7 @@ function SpotifyResults({ query, full }: { query: string; full: boolean }) {
         </section>
       )}
       <Shelves shelves={shelves} />
-    </>
+    </div>
   );
 }
 
@@ -344,7 +352,7 @@ function AddonResults({ query }: { query: string }) {
   const results = useQuery({
     queryKey: ['addons', 'search', query],
     queryFn: () => searchAddons(query),
-    staleTime: 5 * 60_000,
+    staleTime: ({ state }) => state.data?.length ? 5 * 60_000 : 0,
     placeholderData: (previous) => previous,
     retry: (count, error) => isBusySearchError(error) && count < 2,
     retryDelay: (count) => Math.min(8_000, 3_000 * 2 ** count),
@@ -357,6 +365,7 @@ function AddonResults({ query }: { query: string }) {
     );
   if (!results.data) return <ResultsSkeleton />;
   if (!results.data.length) {
+    if (results.isFetching) return <ResultsSkeleton />;
     return <EmptyState title="No Results" detail={`None of your addons has anything for “${query}”.`} />;
   }
   const tracks: Track[] = results.data.map(({ key, row, source }) => ({
@@ -371,7 +380,7 @@ function AddonResults({ query }: { query: string }) {
     plays: [addonName(source), row.isHiRes ? 'Hi-Res' : row.audioQuality].filter(Boolean).join(' · ') || null,
   }));
   return (
-    <section aria-label="Addon results" className="mx-(--body-gutter) mt-3 min-w-0">
+    <section aria-label="Addon results" aria-busy={results.isPlaceholderData} className="search-reveal mx-(--body-gutter) mt-3 min-w-0">
       <TrackList tracks={tracks} variant="playlist" source={{ title: `Addons: ${query}`, type: 'search' }} />
     </section>
   );
@@ -404,6 +413,7 @@ function ScopePicker({ scope, onChange }: { scope: 'music' | 'addons'; onChange:
 
 /** Search (report §6): a sticky bar with the field, then categories or grouped results. */
 export default function SearchPage() {
+  const navigation = useLocation();
   const catalogue = useCatalogueActive();
   const { missing } = useYouTubeReady();
   const [params, setParams] = useSearchParams();
@@ -454,20 +464,20 @@ export default function SearchPage() {
       {recentSection}
       {scope === 'addons' ? (
         query ? (
-          <AddonResults query={query} />
+          <AddonResults key={full ? navigation.key : "typing"} query={query} />
         ) : recents.length ? null : (
           <EmptyState title="Search Your Addons" detail="Songs straight from your addons, in the quality they offer." />
         )
       ) : catalogue ? (
         query ? (
-          <SpotifyResults query={query} full={full} />
+          <SpotifyResults key={full ? navigation.key : "typing"} query={query} full={full} />
         ) : recents.length ? null : (
           <EmptyState title="Search Spotify" detail="Home, Search and Library come from Spotify." />
         )
       ) : missing ? (
         <NeedsExtension what="and search YouTube Music" />
       ) : query ? (
-        <Results query={query} />
+        <Results key={full ? navigation.key : "typing"} query={query} />
       ) : (
         <Landing />
       )}

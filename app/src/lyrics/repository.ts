@@ -1,3 +1,4 @@
+import { RecentCache } from '@/lib/recentCache';
 import {
   isInstrumentalNotice,
   lyricsTimingQuality,
@@ -82,7 +83,7 @@ function remember(videoId: string, isrc: string | null | undefined) {
   if (isrcs.size > 100) isrcs.delete(isrcs.keys().next().value!);
 }
 
-const cache = new Map<string, { at: number; result: LyricsResult | null }>();
+const cache = new RecentCache<LyricsResult | null>(64, CACHE_TTL_MS);
 
 /** Drops every remembered answer: a newly allowed host may have what was missing. */
 export function forgetLyrics() {
@@ -191,15 +192,17 @@ export async function lookupLyrics(
   // preferSyllables picks a different winner from the same answers, so it is part of the key.
   const key = `${track.videoId}|${track.durationMs}|${track.title}|${track.artist}|${only ?? ''}|${savedPath ?? ''}|${sequence.join(',')}|${preferSyllables}`;
   const cached = cache.get(key);
-  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.result;
+  if (cached !== undefined) return cached;
 
   // A saved sidecar with real word timing is the answer. A line-timed (or
   // plain) sidecar is only a fallback: it used to win outright, so a
   // downloaded song never got word-by-word lyrics even when a provider had
   // them. Same for the phone's answer below.
   let fallback = await lookupSavedLocalLyrics(track.videoId, savedPath);
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (offline && fallback) return fallback;
   if (fallback && (fallback.strongWordSync || !preferSyllables || !sequence.length)) {
-    cache.set(key, { at: Date.now(), result: fallback });
+    cache.set(key, fallback);
     return fallback;
   }
   // One device asks the lyrics servers, not two: a connected phone answers
@@ -210,14 +213,14 @@ export async function lookupLyrics(
       if (shared && shared.source !== 'local') onSource?.(shared.source, 'found');
       if (!shared || shared.strongWordSync || !preferSyllables || !sequence.length) {
         const result = betterTimed(fallback, shared);
-        cache.set(key, { at: Date.now(), result });
+        cache.set(key, result);
         return result;
       }
       fallback = betterTimed(fallback, shared);
     }
   }
   if (!sequence.length) {
-    cache.set(key, { at: Date.now(), result: fallback });
+    cache.set(key, fallback);
     return fallback;
   }
 
@@ -321,6 +324,6 @@ export async function lookupLyrics(
   winner ??= bestWord ?? lineSynced ?? plain;
   // The saved sidecar / phone answer only loses to something better timed.
   winner = betterTimed(fallback, winner);
-  cache.set(key, { at: Date.now(), result: winner });
+  cache.set(key, winner);
   return winner;
 }

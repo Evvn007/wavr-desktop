@@ -24,7 +24,7 @@ function Row({
 }: {
   entry: QueueEntry;
   at: number;
-  onDragStart: (at: number) => void;
+  onDragStart: (at: number | null) => void;
   onDropAt: (at: number) => void;
   dragging: boolean;
 }) {
@@ -32,6 +32,18 @@ function Row({
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [over, setOver] = useState(false);
   const close = useCallback(() => setAnchor(null), []);
+  const row = useRef<HTMLLIElement>(null);
+  const previous = useRef(at);
+  useLayoutEffect(() => {
+    const dy = (previous.current - at) * 55;
+    previous.current = at;
+    if (!dy || !row.current || document.documentElement.dataset.motion === 'minimal' ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (row.current.checkVisibility && !row.current.checkVisibility({ contentVisibilityAuto: true })) return;
+    const anim = row.current.animate?.([{ translate: `0 ${Math.max(-165, Math.min(165, dy))}px` }, { translate: '0 0' }],
+      { duration: 300, easing: 'cubic-bezier(.22,1,.36,1)' });
+    return () => anim?.cancel();
+  }, [at]);
   const { track } = entry;
 
   return (
@@ -39,7 +51,9 @@ function Row({
       className="group/row relative grid h-[55px] grid-cols-[auto_minmax(0,1fr)_40px] items-center gap-x-3 rounded-row px-2.5 [contain:layout_style] [content-visibility:auto] [contain-intrinsic-size:auto_55px] hover:bg-quinary data-dragging:opacity-40 data-over:before:absolute data-over:before:inset-x-2.5 data-over:before:-top-px data-over:before:border-t-2 data-over:before:border-t-key"
       data-over={over || undefined}
       data-dragging={dragging || undefined}
+      ref={row}
       draggable
+      onDragEnd={() => { setOver(false); onDragStart(null); }}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         onDragStart(at);
@@ -48,7 +62,7 @@ function Row({
         e.preventDefault();
         setOver(true);
       }}
-      onDragLeave={() => setOver(false)}
+      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
       onDrop={(e) => {
         e.preventDefault();
         setOver(false);

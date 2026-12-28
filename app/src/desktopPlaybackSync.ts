@@ -1,3 +1,4 @@
+import { lyricIndex } from '@/lyrics/lyricIndex';
 import type { DetectedExtension } from '@wavr/shared/bridge';
 import { useEffect, useRef } from 'react';
 import {
@@ -259,37 +260,19 @@ export function currentLyricLines(
   playing = true,
 ): MiniLyricState {
   if (!lines?.length) return NO_MINI_LYRICS;
-  let current: LyricLine | null = null;
+  const index = lyricIndex(lines, positionMs);
+  const current = lines[index];
+  const boundaryMs = lines[index + 1]?.timeMs ?? null;
   let next: LyricLine | null = null;
-  let boundaryMs: number | null = null;
-  let inGap = false;
-  for (let i = 0; i < lines.length; i++) {
+  const lyricUpcoming: string[] = [];
+  for (let i = index + 1; i < lines.length && lyricUpcoming.length < 2; i++) {
     const line = lines[i]!;
-    if (line.timeMs > positionMs) {
-      boundaryMs = line.timeMs;
-      if (line.text.trim()) next = line;
-      else {
-        // The next sung line after this gap is the "next" to preview.
-        next = lines.slice(i + 1).find((l) => l.text.trim()) ?? null;
-      }
-      break;
-    }
-    if (line.text.trim()) {
-      current = line;
-      inGap = false;
-    } else {
-      inGap = true;
-    }
+    if (!line.text.trim()) continue;
+    if (!next) next = line;
+    else lyricUpcoming.push([line.text.trim(), line.background?.text.trim()].filter(Boolean).join(' '));
   }
   const lyricNext = next ? [next.text.trim(), next.background?.text.trim()].filter(Boolean).join(' ') : null;
-  const lyricUpcoming = next
-    ? lines
-        .slice(lines.indexOf(next) + 1)
-        .filter((l) => l.text.trim())
-        .slice(0, 2)
-        .map((l) => [l.text.trim(), l.background?.text.trim()].filter(Boolean).join(' '))
-    : [];
-  if (!current || inGap) {
+  if (!current?.text.trim()) {
     return { lyricLine: null, lyricNext, lyricUpcoming, lyricWords: null, lyricPositionMs: positionMs, lyricPlaying: playing };
   }
   const nextMs = next?.timeMs ?? null;
@@ -564,6 +547,9 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
     let lyricsFor: string | null = null;
     let lyricsResult: LyricsResult | null = null;
     let lyricsLoadingFor: string | null = null;
+    let lyricsDirty = true;
+    let retryAfter = 0;
+    let disposed = false;
     const ensureLyrics = () => {
       const s = usePlayer.getState();
       const videoId = s.nowPlaying?.videoId ?? null;
@@ -572,6 +558,15 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         lyricsResult = null;
         return;
       }
+      if (videoId !== lyricsFor) {
+        lyricsFor = videoId;
+        lyricsResult = null;
+        lyricsDirty = true;
+        retryAfter = 0;
+      }
+      // A 250 ms tray tick must not scan the entire query cache.
+      if (!lyricsDirty && (lyricsResult || lyricsLoadingFor === videoId || Date.now() < retryAfter)) return;
+      lyricsDirty = false;
       // Keep the best answer seen for this track: a line-timed result held
       // here must not block the panel's word-timed one (or a retry after a
       // miss) for the rest of the song.
@@ -587,7 +582,6 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         lyricsResult = best;
         return;
       }
-      if (lyricsFor === videoId && lyricsResult?.strongWordSync) return;
       if (lyricsFor === videoId && lyricsResult) return;
       if (lyricsLoadingFor === videoId) return;
       lyricsLoadingFor = videoId;
@@ -600,14 +594,18 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         album: entry?.track.album?.name ?? null,
       })
         .then((result) => {
-          if (usePlayer.getState().nowPlaying?.videoId !== videoId) return;
+          if (disposed || usePlayer.getState().nowPlaying?.videoId !== videoId) return;
+          if (lyricsResult && (lyricsResult.timingScore ?? 0) >= (result?.timingScore ?? -1)) return;
           lyricsFor = videoId;
           lyricsResult = result;
           pushTray();
         })
         .catch(() => undefined)
         .finally(() => {
-          if (lyricsLoadingFor === videoId) lyricsLoadingFor = null;
+          if (lyricsLoadingFor === videoId) {
+            lyricsLoadingFor = null;
+            if (!lyricsResult) retryAfter = Date.now() + 15_000;
+          }
         });
     };
     const lyricLinesNow = (): MiniLyricState => {
@@ -627,7 +625,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
       return currentLyricLines(lyricsResult.lines, positionMs, playing);
     };
 
-    const pushTray = () => {
+    const pushTray = (lyrics?: MiniLyricState) => {
       const s = usePlayer.getState();
       const videoId = s.nowPlaying?.videoId ?? null;
       const canRate = Boolean(signedIn && videoId && !videoId.startsWith('src:'));
@@ -664,7 +662,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         title: s.nowPlaying?.title ?? null,
         artist: s.nowPlaying?.artist ?? null,
         artworkUrl: s.nowPlaying?.artworkUrl ?? null,
-        ...lyricLinesNow(),
+        ...(lyrics ?? lyricLinesNow()),
         positionMs,
         durationMs,
         lyricSentAt: Date.now(),
@@ -698,6 +696,9 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
       if (event.action.type !== 'success' && event.action.type !== 'setState') return;
       const key = event.query.queryKey;
       const currentVideoId = usePlayer.getState().nowPlaying?.videoId;
+      if (currentVideoId && key[0] === 'lyrics' && key[1] === currentVideoId) {
+        lyricsDirty = true;
+      }
       if (currentVideoId && key[0] === 'music' && key[1] === 'like' && key[2] === currentVideoId) {
         pushTray();
       }
@@ -858,7 +859,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
       const key = `${state.lyricLine ?? ''}\n${state.lyricNext ?? ''}\n${wordIndex}\n${anchorSecond}\n${state.lyricPlaying}\n${progressSec}`;
       if (key === lastLyricKey) return;
       lastLyricKey = key;
-      pushTray();
+      pushTray(state);
     }, 250);
 
     // The mini windows' own appearance settings ride the tray state, so a
@@ -871,6 +872,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
     });
 
     return () => {
+      disposed = true;
       clearInterval(lyricTimer);
       unsubPlayer();
       unsubCache();

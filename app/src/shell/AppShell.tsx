@@ -32,7 +32,7 @@ import { SettingFeedback } from '@/components/SettingFeedback';
 import { Toaster } from '@/components/Toaster';
 import { FullScreenPlayer } from './fullScreenLoader';
 import { useRouteMemoryAndScroll } from './navigationMemory';
-import { WinterOverlay } from './WinterOverlay';
+import { WinterOverlay, WinterSky } from './WinterOverlay';
 
 const mobile = isMobileBrowser();
 
@@ -187,12 +187,13 @@ export function AppShell() {
             willChange: 'transform, opacity',
           }}
         >
+          <WinterSky />
           <Sidebar />
           <MobileTopBar />
           <main
             ref={scrollRef}
             id="scrollable-page"
-            className="absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain pl-(--web-navigation-width) transition-[padding-left] duration-320 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[scroll-position,padding-left] [contain:strict] [scrollbar-gutter:stable] data-tint:bg-(--page-tint) data-tint:transition-[padding-left,background-color] data-tint:duration-320 data-tint:ease-[cubic-bezier(0.22,1,0.36,1)] max-sm:pt-(--mobile-top-bar-height) max-sm:pl-0"
+            className="absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain pl-(--web-navigation-width) will-change-scroll [contain:strict] [scrollbar-gutter:stable] data-tint:bg-(--page-tint) data-tint:transition-colors data-tint:duration-320 data-tint:ease-[cubic-bezier(0.22,1,0.36,1)] max-sm:pt-(--mobile-top-bar-height) max-sm:pl-0"
           >
             {/* Room for the top search bar, except on Search (its own sticky field) and phones. */}
             {/* @container: page grids reflow by CONTENT width, so expanding
@@ -209,7 +210,7 @@ export function AppShell() {
           </main>
           {/* Fade page tint out into the app background as it approaches and passes under the sidebar. */}
           <div
-            className="pointer-events-none absolute inset-y-0 left-0 z-(--z-default) w-(--web-navigation-width) transition-[width] duration-320 ease-[cubic-bezier(0.22,1,0.36,1)] bg-[linear-gradient(90deg_in_oklab,var(--pageBG)_0%,var(--pageBG)_12%,color-mix(in_oklab,var(--pageBG)_99.0%,transparent)_17.5%,color-mix(in_oklab,var(--pageBG)_96.2%,transparent)_23.0%,color-mix(in_oklab,var(--pageBG)_91.6%,transparent)_28.5%,color-mix(in_oklab,var(--pageBG)_85.4%,transparent)_34.0%,color-mix(in_oklab,var(--pageBG)_77.8%,transparent)_39.5%,color-mix(in_oklab,var(--pageBG)_69.1%,transparent)_45.0%,color-mix(in_oklab,var(--pageBG)_59.8%,transparent)_50.5%,color-mix(in_oklab,var(--pageBG)_50.0%,transparent)_56.0%,color-mix(in_oklab,var(--pageBG)_40.2%,transparent)_61.5%,color-mix(in_oklab,var(--pageBG)_30.9%,transparent)_67.0%,color-mix(in_oklab,var(--pageBG)_22.2%,transparent)_72.5%,color-mix(in_oklab,var(--pageBG)_14.6%,transparent)_78.0%,color-mix(in_oklab,var(--pageBG)_8.4%,transparent)_83.5%,color-mix(in_oklab,var(--pageBG)_3.8%,transparent)_89.0%,color-mix(in_oklab,var(--pageBG)_1.0%,transparent)_94.5%,transparent_100%)] max-sm:hidden"
+            className="pointer-events-none absolute inset-y-0 left-0 z-(--z-default) w-(--web-navigation-width) sidebar-shade bg-[linear-gradient(90deg_in_oklab,var(--pageBG)_0%,var(--pageBG)_12%,color-mix(in_oklab,var(--pageBG)_99.0%,transparent)_17.5%,color-mix(in_oklab,var(--pageBG)_96.2%,transparent)_23.0%,color-mix(in_oklab,var(--pageBG)_91.6%,transparent)_28.5%,color-mix(in_oklab,var(--pageBG)_85.4%,transparent)_34.0%,color-mix(in_oklab,var(--pageBG)_77.8%,transparent)_39.5%,color-mix(in_oklab,var(--pageBG)_69.1%,transparent)_45.0%,color-mix(in_oklab,var(--pageBG)_59.8%,transparent)_50.5%,color-mix(in_oklab,var(--pageBG)_50.0%,transparent)_56.0%,color-mix(in_oklab,var(--pageBG)_40.2%,transparent)_61.5%,color-mix(in_oklab,var(--pageBG)_30.9%,transparent)_67.0%,color-mix(in_oklab,var(--pageBG)_22.2%,transparent)_72.5%,color-mix(in_oklab,var(--pageBG)_14.6%,transparent)_78.0%,color-mix(in_oklab,var(--pageBG)_8.4%,transparent)_83.5%,color-mix(in_oklab,var(--pageBG)_3.8%,transparent)_89.0%,color-mix(in_oklab,var(--pageBG)_1.0%,transparent)_94.5%,transparent_100%)] max-sm:hidden"
             aria-hidden="true"
           />
           <SidePanel />

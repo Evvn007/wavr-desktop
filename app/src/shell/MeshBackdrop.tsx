@@ -1,3 +1,4 @@
+import { useVisualPause } from './useVisualPause';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { artworkAtPixels } from '@/lib/artwork';
 import {
@@ -16,6 +17,11 @@ import { useUi } from '@/state/ui';
 const FRAME_MS_FULL = 1000 / 60;
 const FRAME_MS_BALANCED = 1000 / 30;
 const FADE_MS = 2200;
+
+function blendAt(start: number, now: number) {
+  const t = Math.max(0, Math.min(1, (now - start) / FADE_MS));
+  return 1 - (1 - t) ** 3;
+}
 const MAX_BACKING_DIM = 720; // blurred mesh: half-res backing, same look, far less GPU (lag fix)
 
 const reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -313,7 +319,8 @@ export function MeshBackdrop({
   const frameMs = motionMode === 'full' ? FRAME_MS_FULL : FRAME_MS_BALANCED;
   const frameMsRef = useRef(frameMs);
   frameMsRef.current = frameMs;
-  const animate = !glassy && active && playing && !still && !paused && motionMode !== 'minimal';
+  const hidden = useVisualPause();
+  const animate = !hidden && !glassy && active && playing && !still && !paused && motionMode !== 'minimal';
   const animateRef = useRef(animate);
   animateRef.current = animate;
 
@@ -350,10 +357,17 @@ export function MeshBackdrop({
       const s = state.current;
       if (s.url === artworkUrl && s.trioB === next) return;
       const hadTrack = s.url !== null;
-      s.trioA = hadTrack ? s.trioB : next;
+      // A second skip can arrive mid-fade. Start at the visible colour.
+      const now = performance.now();
+      const k = blendAt(s.fadeStart, now);
+      s.trioA = !hadTrack ? next : k === 1 ? s.trioB : {
+        deep: mixVec3(s.trioA.deep, s.trioB.deep, k),
+        prim: mixVec3(s.trioA.prim, s.trioB.prim, k),
+        acc: mixVec3(s.trioA.acc, s.trioB.acc, k),
+      };
       s.trioB = next;
       s.url = artworkUrl;
-      s.fadeStart = hadTrack ? performance.now() : -Infinity;
+      s.fadeStart = hadTrack ? now : -Infinity;
       s.wake();
     };
     const cached = cachedBackdropTrio(artworkUrl);
@@ -396,7 +410,7 @@ export function MeshBackdrop({
     }
 
     const s = state.current;
-    const initialMix = s.fadeStart === -Infinity ? 0 : Math.min(1, (performance.now() - s.fadeStart) / FADE_MS);
+    const initialMix = s.fadeStart === -Infinity ? 0 : blendAt(s.fadeStart, performance.now());
     gpu.renderer.draw(gpu.seconds, s.trioA, s.trioB, initialMix);
 
     let revealRaf = requestAnimationFrame(() => setShaderVisible(true));
@@ -411,7 +425,7 @@ export function MeshBackdrop({
       last = now;
       const rawFade = s.fadeStart === -Infinity ? 1 : Math.min(1, (now - s.fadeStart) / FADE_MS);
       const finishedFade = rawFade >= 1 && s.fadeStart !== -Infinity;
-      const mixK = rawFade < 1 ? 1 - (1 - rawFade) ** 3 : 0;
+      const mixK = rawFade < 1 ? blendAt(s.fadeStart, now) : 0;
       if (finishedFade) {
         s.trioA = s.trioB;
         s.fadeStart = -Infinity;

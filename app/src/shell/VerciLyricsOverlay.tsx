@@ -1,10 +1,13 @@
+import { useVisualPause } from './useVisualPause';
+import { lyricIndex } from '@/lyrics/lyricIndex';
+import { ChatLyrics } from './ChatLyrics';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { displayWords, endMs as lyricEndMs, type LyricLine } from '@/lyrics/model';
 import { adjustedLyricsPositionMs, useLyricsSettings } from '@/lyrics/settings';
 import { useLyrics } from '@/lyrics/useLyrics';
 import { getAudioOutputDelaySec, getLyricsPlayhead, usePlayer } from '@/state/player';
 import { FALLBACK_PALETTE, useAlbumPalette, type AlbumPalette } from './albumPalette';
-import { CELESTIAL_PATTERNS, getPatternDot } from './celestialPatterns';
+import { extraLinks, nextStar, type SkyPoint } from './celestialTrail';
 
 export type VerciLyricStyle = 'classic' | 'cinema' | 'code' | 'aurora' | 'chat' | 'celestial';
 
@@ -19,16 +22,17 @@ interface ActiveSlice {
 }
 
 function sliceAt(lines: readonly LyricLine[], positionMs: number): ActiveSlice {
-  let idx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]!.timeMs <= positionMs) idx = i;
-    else break;
-  }
+  const idx = lyricIndex(lines, positionMs);
   const current = idx >= 0 && lines[idx]!.text.trim() ? lines[idx]! : null;
   const prev = idx > 0 ? lines[idx - 1]! : null;
-  const next = lines.slice(idx + 1).find((l) => l.text.trim()) ?? null;
-  const nextIdx = next ? lines.indexOf(next) : -1;
-  const upcoming = nextIdx >= 0 ? (lines.slice(nextIdx + 1).find((l) => l.text.trim()) ?? null) : null;
+  let next: LyricLine | null = null;
+  let upcoming: LyricLine | null = null;
+  for (let i = idx + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.text.trim()) continue;
+    if (!next) next = line;
+    else { upcoming = line; break; }
+  }
 
   let progress = 0;
   if (current) {
@@ -39,24 +43,14 @@ function sliceAt(lines: readonly LyricLine[], positionMs: number): ActiveSlice {
   return { index: idx, prev, current, next, upcoming, positionMs, progress };
 }
 
-interface TrailNode {
+interface TrailNode extends SkyPoint {
   id: string;
-  shapeId: number;
-  x: number; // normalized 0..1
-  y: number; // normalized 0..1
-  fromX: number;
-  fromY: number;
   text: string;
   bornAt: number;
   durationMs: number;
-  /** Set when pushed out of active trail so it fades out smoothly instead of popping */
-  exitingAt: number | null;
-  /** Pre-computed nearby neighbor IDs so the 60fps loop never runs O(n²) hypot checks */
-  links: string[];
+  links: number[];
+  emphasis: boolean;
 }
-
-const MAX_CONSTELLATION_NODES = 10;
-const EXIT_FADE_MS = 1100;
 
 function easeInOutCubic(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -68,10 +62,10 @@ function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - c, 3);
 }
 
-function drawSparkle(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, alpha: number) {
+function drawSparkle(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, alpha: number, color = "#fff") {
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = color;
   ctx.translate(cx, cy);
   ctx.beginPath();
   ctx.moveTo(0, -r);
@@ -84,37 +78,13 @@ function drawSparkle(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: n
   ctx.restore();
 }
 
-/** Organic normal star-chart placement across the open screen (between special shapes). */
-function normalStarPoint(lineIndex: number, wordIndex: number, totalWords: number): { x: number; y: number } {
-  const n = Math.max(1, totalWords);
-  const sA = Math.sin((lineIndex + 1) * 57.3 + (wordIndex + 1) * 31.7) * 43758.5453;
-  const sB = Math.sin((lineIndex + 1) * 91.9 + (wordIndex + 1) * 63.1) * 43758.5453;
-  const rA = sA - Math.floor(sA);
-  const rB = sB - Math.floor(sB);
-  const progress = n === 1 ? 0.5 : wordIndex / (n - 1);
-  const dir = lineIndex % 2 === 0 ? progress : 1 - progress;
-  const x = Math.max(0.14, Math.min(0.86, 0.16 + dir * 0.68 + (rA - 0.5) * 0.12));
-  const wave = wordIndex % 2 === 0 ? -0.11 : 0.12;
-  const y = Math.max(0.28, Math.min(0.72, 0.5 + wave + (rB - 0.5) * 0.15));
-  return { x, y };
-}
-
-/**
- * Reference-matched Celestial Star-Chart engine (60fps HiDPI Canvas, zero shadowBlur):
- * - Runs normal organic star-chart flow by default
- * - Periodically picks a random shape from the 11 dot-to-dot constellations,
- *   draws it seamlessly, then returns to normal flow (unbroken line + cross-links)
- */
-function CelestialStage({
-  trackKey,
-  lineIndex,
-  tokens,
-  activeIdx,
-}: {
+function CelestialStage({ hidden, trackKey, currentId, text, duration, emphasis }: {
+  hidden: boolean;
   trackKey: string;
-  lineIndex: number;
-  tokens: { text: string; active: boolean }[];
-  activeIdx: number;
+  currentId: string;
+  text: string;
+  duration: number;
+  emphasis: boolean;
 }) {
   const artworkUrl = usePlayer((s) => s.nowPlaying?.artworkUrl ?? null);
   const albumPalette = useAlbumPalette(artworkUrl, true);
@@ -127,26 +97,12 @@ function CelestialStage({
   const haloCacheRef = useRef<{ color: string; canvas: HTMLCanvasElement } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stateRef = useRef<{
+  const [stage] = useState<{
     trackKey: string;
-    lastId: string;
-    mode: 'normal' | 'shape';
-    pattern: number;
-    modeStepsLeft: number;
-    shapeStep: number;
-    tipX: number;
-    tipY: number;
     nodes: TrailNode[];
     dust: { x: number; y: number; r: number; o: number; vy: number; phase: number }[];
-  }>({
+  }>(() => ({
     trackKey: '',
-    lastId: '',
-    mode: 'normal',
-    pattern: 0,
-    modeStepsLeft: 8,
-    shapeStep: 0,
-    tipX: 0.5,
-    tipY: 0.5,
     nodes: [],
     dust: Array.from({ length: 42 }, (_, i) => {
       const sx = Math.sin((i + 1) * 127.1) * 43758.5453;
@@ -161,99 +117,28 @@ function CelestialStage({
         phase: (sx + sr) * 6.28,
       };
     }),
-  });
-
-  const safeTokens = tokens.length ? tokens : [{ text: '♪', active: true }];
-  const focusIdx = Math.max(0, Math.min(safeTokens.length - 1, activeIdx >= 0 ? activeIdx : 0));
-  const currentText = safeTokens[focusIdx]!.text;
-  const currentId = `${lineIndex}:${focusIdx}`;
+  }));
 
   useEffect(() => {
-    const st = stateRef.current;
-    const now = performance.now();
-
+    const st = stage;
     if (st.trackKey !== trackKey) {
       st.trackKey = trackKey;
       st.nodes = [];
-      st.lastId = '';
-      st.mode = 'normal';
-      st.pattern = 0;
-      st.shapeStep = 0;
-      st.modeStepsLeft = 8 + Math.floor(Math.random() * 6);
     }
-
-    if (st.lastId === currentId) return;
-    st.lastId = currentId;
-
-    let pt: { x: number; y: number };
-    const currentShapeId = st.mode === 'shape' ? st.pattern + 1 : 0;
-
-    if (st.mode === 'shape') {
-      const patternId = CELESTIAL_PATTERNS[st.pattern % CELESTIAL_PATTERNS.length]!;
-      const sp = getPatternDot(patternId, st.shapeStep, now / 1000);
-      pt = { x: sp.x, y: sp.y };
-      st.shapeStep += 1;
-      if (st.shapeStep >= sp.pointsInShape) {
-        // Done tracing this random shape — smoothly go back to normal flow
-        st.mode = 'normal';
-        st.shapeStep = 0;
-        st.modeStepsLeft = 9 + Math.floor(Math.random() * 7);
-      }
-    } else {
-      pt = normalStarPoint(lineIndex, focusIdx, safeTokens.length);
-      st.modeStepsLeft -= 1;
-      if (st.modeStepsLeft <= 0) {
-        // Pick a random different shape for the next stretch
-        const nextIdx = (st.pattern + 1 + Math.floor(Math.random() * (CELESTIAL_PATTERNS.length - 1))) % CELESTIAL_PATTERNS.length;
-        st.pattern = nextIdx;
-        st.mode = 'shape';
-        st.shapeStep = 0;
-      }
-    }
-
-    const prev = st.nodes[st.nodes.length - 1] ?? null;
-
-    // Keep the continuous line unbroken even when transitioning normal <-> shape
-    const fromX = prev ? st.tipX : pt.x;
-    const fromY = prev ? st.tipY : pt.y;
-    const dist = Math.hypot(pt.x - fromX, pt.y - fromY);
-    const durationMs = Math.max(360, Math.min(680, dist * 1350));
-
-    // Pre-compute nearby cross-link targets ONCE on word arrival (O(1) lookup at 60fps!)
-    const links: string[] = [];
-    for (let i = Math.max(0, st.nodes.length - 7); i < st.nodes.length - 1; i++) {
-      const other = st.nodes[i]!;
-      if (Math.hypot(pt.x - other.x, pt.y - other.y) < 0.27) {
-        links.push(other.id);
-        if (links.length >= 3) break;
-      }
-    }
-
+    if (!text) return;
+    if (st.nodes.at(-1)?.id === currentId) return;
+    const aspect = Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight);
+    const point = nextStar(st.nodes, aspect);
     st.nodes.push({
-      id: currentId,
-      shapeId: currentShapeId,
-      x: pt.x,
-      y: pt.y,
-      fromX,
-      fromY,
-      text: currentText,
-      bornAt: now,
-      durationMs,
-      exitingAt: null,
-      links,
+      ...point, id: currentId, text, emphasis, bornAt: performance.now(),
+      durationMs: Math.min(205, Math.max(70, duration * .46)),
+      links: extraLinks(st.nodes, point, aspect),
     });
-    // Mark oldest nodes as exiting so they smoothly dissolve instead of vanishing abruptly
-    let activeCount = 0;
-    for (let i = st.nodes.length - 1; i >= 0; i--) {
-      const n = st.nodes[i]!;
-      if (n.exitingAt === null) {
-        activeCount += 1;
-        if (activeCount > MAX_CONSTELLATION_NODES) n.exitingAt = now;
-      }
-    }
-  }, [trackKey, currentId, currentText, lineIndex, focusIdx, safeTokens.length]);
+    if (st.nodes.length > 11) st.nodes.shift();
+  }, [stage, trackKey, currentId, text, duration, emphasis]);
 
   useEffect(() => {
+    if (hidden) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -277,15 +162,11 @@ function CelestialStage({
     window.addEventListener('resize', resize);
 
     const render = (now: number) => {
-      if (document.hidden) {
-        raf = requestAnimationFrame(render);
-        return;
-      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
       const w = window.innerWidth;
       const h = window.innerHeight;
-      const st = stateRef.current;
+      const st = stage;
       const pal = paletteRef.current;
       const pRgb = `${pal.primaryRgb[0]},${pal.primaryRgb[1]},${pal.primaryRgb[2]}`;
 
@@ -306,11 +187,6 @@ function CelestialStage({
       ctx.globalAlpha = 1;
 
       const nodes = st.nodes;
-      // Prune nodes whose smooth fade-out has finished
-      for (let i = nodes.length - 1; i >= 0; i--) {
-        const ex = nodes[i]!.exitingAt;
-        if (ex !== null && now - ex >= EXIT_FADE_MS) nodes.splice(i, 1);
-      }
       if (!nodes.length) {
         raf = requestAnimationFrame(render);
         return;
@@ -319,19 +195,11 @@ function CelestialStage({
       const headIdx = nodes.length - 1;
       const head = nodes[headIdx]!;
       const drawT = easeInOutCubic((now - head.bornAt) / head.durationMs);
-      const curX = head.fromX + (head.x - head.fromX) * drawT;
-      const curY = head.fromY + (head.y - head.fromY) * drawT;
-      // Compute real-time velocity for crisp directional motion blur trail
-      const prevTipPxX = st.tipX * w;
-      const prevTipPxY = st.tipY * h;
-      const tipPxX = curX * w;
-      const tipPxY = curY * h;
-      const velX = tipPxX - prevTipPxX;
-      const velY = tipPxY - prevTipPxY;
-      const speed = Math.hypot(velX, velY);
-      st.tipX = curX;
-      st.tipY = curY;
-
+      const prev = nodes[headIdx - 1] ?? head;
+      const tipPxX = (prev.x + (head.x - prev.x) * drawT) * w;
+      const tipPxY = (prev.y + (head.y - prev.y) * drawT) * h;
+      const elapsed = Math.max(0, now - head.bornAt);
+      const unit = Math.max(.65, Math.min(1.45, Math.min(w / 1440, h / 810)));
       // Build/reuse a single radial halo sprite whenever album color changes (0 gradient allocs/frame!)
       let halo = haloCacheRef.current;
       if (!halo || halo.color !== pal.primaryHex) {
@@ -352,209 +220,83 @@ function CelestialStage({
         haloCacheRef.current = halo;
       }
 
-      // 2. Batched unbroken sequential line + pre-computed cross-links with smooth exit fade
-      const exitAlphaOf = (n: TrailNode) => {
-        if (n.exitingAt === null) return 1;
-        const t = Math.min(1, Math.max(0, (now - n.exitingAt) / EXIT_FADE_MS));
-        return 1 - easeInOutCubic(t);
-      };
-
       ctx.lineCap = 'round';
-      for (let i = 0; i < headIdx - 1; i++) {
-        const a = nodes[i]!;
-        const b = nodes[i + 1]!;
-        const ex = Math.min(exitAlphaOf(a), exitAlphaOf(b));
-        if (ex <= 0.01) continue;
-        ctx.strokeStyle = `rgba(255,255,255,${(0.42 * ex).toFixed(3)})`;
-        ctx.lineWidth = 1.15;
-        ctx.beginPath();
-        ctx.moveTo(a.x * w, a.y * h - (1 - exitAlphaOf(a)) * 14);
-        ctx.lineTo(b.x * w, b.y * h - (1 - exitAlphaOf(b)) * 14);
-        ctx.stroke();
-      }
-
-      // Cross-link lines dissolving smoothly alongside their dots
+      // A single continuous path with a few lighter threads to nearby words.
       for (let i = 1; i <= headIdx; i++) {
         const node = nodes[i]!;
-        if (!node.links.length) continue;
-        const exB = exitAlphaOf(node);
-        if (exB <= 0.01) continue;
-        const bx = i === headIdx ? curX * w : node.x * w;
-        const by = (i === headIdx ? curY * h : node.y * h) - (1 - exB) * 14;
-        for (let k = 0; k < node.links.length; k++) {
-          const lid = node.links[k]!;
-          for (let m = 0; m < i; m++) {
-            const other = nodes[m]!;
-            if (other.id === lid) {
-              const exA = exitAlphaOf(other);
-              const ex = Math.min(exA, exB);
-              if (ex <= 0.01) break;
-              ctx.strokeStyle = `rgba(255,255,255,${(0.22 * ex).toFixed(3)})`;
-              ctx.lineWidth = 0.85;
-              ctx.beginPath();
-              ctx.moveTo(other.x * w, other.y * h - (1 - exA) * 14);
-              ctx.lineTo(bx, by);
-              ctx.stroke();
-              break;
-            }
+        const live = i === headIdx;
+        const x = live ? tipPxX : node.x * w;
+        const y = live ? tipPxY : node.y * h;
+        const age = headIdx - i + drawT;
+        const opacity = Math.max(0, 1 - age / 10);
+        for (let j = -1; j < node.links.length; j++) {
+          const from = nodes[i - (j < 0 ? 1 : node.links[j]!)];
+          if (!from) continue;
+          ctx.beginPath();
+          ctx.moveTo(from.x * w, from.y * h);
+          ctx.lineTo(x, y);
+          const beam = live && j === -1;
+          if (beam) {
+            ctx.strokeStyle = pal.primaryHex;
+            ctx.globalAlpha = .14;
+            ctx.lineWidth = 5 * unit;
+            ctx.stroke();
           }
+          ctx.globalAlpha = beam ? .9 : opacity * (j < 0 ? .54 : .29) * (live ? drawT : 1);
+          ctx.strokeStyle = beam ? pal.primaryHex : '#fff';
+          ctx.lineWidth = (beam ? 1.9 : j < 0 ? 1.2 : .92) * unit;
+          ctx.stroke();
         }
       }
-
-      // Active glowing layered beam to gliding reticle (zero shadowBlur lag!)
-      if (headIdx > 0) {
-        const prev = nodes[headIdx - 1]!;
-        const px = prev.x * w;
-        const py = prev.y * h;
-        ctx.strokeStyle = `rgba(${pRgb}, 0.16)`;
-        ctx.lineWidth = 7.5;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(tipPxX, tipPxY);
-        ctx.stroke();
-
-        ctx.strokeStyle = `rgba(${pRgb}, 0.38)`;
-        ctx.lineWidth = 3.2;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(tipPxX, tipPxY);
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(255,255,255,0.94)';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(tipPxX, tipPxY);
-        ctx.stroke();
-      }
-
-      // 3. Tiny crisp white star dots with subtle halo on recent nodes
+      ctx.globalAlpha = 1;
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      const labelFont = `500 ${Math.round(Math.max(12, Math.min(14, w * 0.01)))}px 'wavr SF Pro Display', 'SF Pro Display', 'DM Sans', sans-serif`;
+      ctx.textBaseline = 'middle';
+      ctx.font = `550 ${Math.max(13, Math.round(19 * unit))}px 'wavr SF Pro Display', 'Segoe UI', sans-serif`;
       for (let i = 0; i < headIdx; i++) {
         const node = nodes[i]!;
-        const age = headIdx - i;
-        const shapeDim = node.shapeId === head.shapeId ? 1 : 0.34;
-        const exitFactor = exitAlphaOf(node);
-        const alpha = Math.max(0.18, 0.92 - age * 0.075) * shapeDim * exitFactor;
+        const age = headIdx - i - 1 + drawT;
         const nx = node.x * w;
-        const ny = node.y * h - (1 - exitFactor) * 14;
-        const dotScale = 0.35 + 0.65 * exitFactor;
-
-        if (age <= 3 && exitFactor > 0.2) {
-          ctx.globalAlpha = alpha * 0.72;
-          ctx.drawImage(halo.canvas, nx - 16 * dotScale, ny - 16 * dotScale, 32 * dotScale, 32 * dotScale);
-          ctx.globalAlpha = 1;
-        }
-
-        drawSparkle(ctx, nx, ny, 3.8 * dotScale, alpha);
-
-        ctx.font = labelFont;
-        ctx.fillStyle = `rgba(0,0,0,${(alpha * 0.72).toFixed(3)})`;
-        ctx.fillText(node.text, nx - 1, ny + 8.5);
-        ctx.fillText(node.text, nx + 1, ny + 8.5);
-        ctx.fillText(node.text, nx, ny + 7.5);
-        ctx.fillText(node.text, nx, ny + 10);
-        ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
-        ctx.fillText(node.text, nx, ny + 8.5);
+        const ny = node.y * h;
+        const opacity = Math.max(0, 1 - age / 10);
+        drawSparkle(ctx, nx, ny, 5.3 * unit, opacity);
+        const labelAlpha = Math.max(0, 1 - age / 6);
+        if (!labelAlpha || Math.hypot(nx - tipPxX, ny - tipPxY) < 32 * unit) continue;
+        const labelY = ny + (node.above ? -1 : 1) * 25 * unit;
+        ctx.globalAlpha = labelAlpha * .68;
+        ctx.fillStyle = '#06060a';
+        ctx.fillText(node.text, nx, labelY + 1.5, w * .22);
+        ctx.globalAlpha = labelAlpha;
+        ctx.fillStyle = '#fff';
+        ctx.fillText(node.text, nx, labelY, w * .22);
       }
-
-      const reticleR = Math.round(Math.max(21, Math.min(27, w * 0.02)));
-      const tSec = now * 0.001;
-      const pulse = 1 + Math.sin(tSec * 2.6) * 0.05;
-
-      // Directional motion blur echoes trailing smoothly behind the moving reticle
-      if (speed > 1.2) {
-        const clampedLen = Math.min(48, speed * 2.2);
-        const dirX = velX / speed;
-        const dirY = velY / speed;
-        for (let g = 4; g >= 1; g--) {
-          const frac = g / 4;
-          const gx = tipPxX - dirX * clampedLen * frac;
-          const gy = tipPxY - dirY * clampedLen * frac;
-          const gAlpha = (1 - frac) * 0.34;
-          ctx.save();
-          ctx.translate(gx, gy);
-          ctx.strokeStyle = `rgba(${pRgb}, ${(gAlpha * 0.8).toFixed(3)})`;
-          ctx.lineWidth = 1.1;
-          ctx.beginPath();
-          ctx.arc(0, 0, reticleR * (0.94 - frac * 0.14), 0, Math.PI * 2);
-          ctx.stroke();
-          drawSparkle(ctx, 0, 0, (9.2 - frac * 2.6) * pulse, gAlpha * 1.1);
-          ctx.restore();
-        }
-        // Silky velocity streak tail
-        ctx.strokeStyle = `rgba(${pRgb}, 0.24)`;
-        ctx.lineWidth = 3.2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(tipPxX - dirX * clampedLen * 1.15, tipPxY - dirY * clampedLen * 1.15);
-        ctx.lineTo(tipPxX, tipPxY);
-        ctx.stroke();
-      }
-
-      // 4. Sleek rotating orbital reticle (segmented counter-rotating arcs + tapered ticks + dual sparkle)
+      ctx.globalAlpha = 1;
+      const pulse = 1 + .045 * Math.sin(now * .004);
+      const arrival = easeOutCubic((elapsed - head.durationMs * .5) / 440);
+      const radius = unit * (17 + 13 * arrival) * pulse;
+      const bloom = unit * (48 + 17 * (1 - arrival));
+      ctx.drawImage(halo.canvas, tipPxX - bloom, tipPxY - bloom, bloom * 2, bloom * 2);
       ctx.save();
       ctx.translate(tipPxX, tipPxY);
-
-      // Soft ambient starlight bloom (reused cached sprite — zero allocations!)
-      ctx.drawImage(halo.canvas, -reticleR * 2, -reticleR * 2, reticleR * 4, reticleR * 4);
-
-      // Outer counter-rotating broken orbital arcs
-      ctx.save();
-      ctx.rotate(tSec * 0.55);
-      ctx.strokeStyle = `rgba(${pRgb}, 0.72)`;
-      ctx.lineWidth = 1.6;
-      ctx.lineCap = 'round';
+      ctx.globalAlpha = .24 + .55 * (1 - arrival);
+      ctx.strokeStyle = pal.primaryHex;
+      ctx.lineWidth = 1.2 * unit;
       ctx.beginPath();
-      ctx.arc(0, 0, reticleR * pulse, -0.55, 1.05);
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(0, 0, reticleR * pulse, Math.PI - 0.55, Math.PI + 1.05);
+      ctx.moveTo(-radius * 1.3, 0);
+      ctx.lineTo(radius * 1.3, 0);
+      ctx.moveTo(0, -radius * 1.3);
+      ctx.lineTo(0, radius * 1.3);
       ctx.stroke();
+      drawSparkle(ctx, 0, 0, 13 * unit * pulse, 1, pal.primaryHex);
+      drawSparkle(ctx, 0, 0, 6 * unit, 1);
       ctx.restore();
 
-      // Delicate inner counter-rotating thin ring arcs
-      ctx.save();
-      ctx.rotate(-tSec * 0.85);
-      ctx.strokeStyle = 'rgba(255,255,255,0.62)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(0, 0, reticleR * 0.72, 0.2, 1.35);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, reticleR * 0.72, Math.PI + 0.2, Math.PI + 1.35);
-      ctx.stroke();
-      ctx.restore();
-
-      // 4 crisp tapered diamond tick-marks floating outside the reticle (no harsh center cross!)
-      const tickIn = reticleR * pulse + 4;
-      const tickOut = reticleR * pulse + 10;
-      ctx.strokeStyle = 'rgba(255,255,255,0.82)';
-      ctx.lineWidth = 1.3;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(0, -tickOut); ctx.lineTo(0, -tickIn);
-      ctx.moveTo(0, tickIn); ctx.lineTo(0, tickOut);
-      ctx.moveTo(-tickOut, 0); ctx.lineTo(-tickIn, 0);
-      ctx.moveTo(tickIn, 0); ctx.lineTo(tickOut, 0);
-      ctx.stroke();
-
-      // Dual-layered gleaming center star (primary 4-point + tiny 45° secondary glint)
-      ctx.save();
-      ctx.rotate(Math.PI / 4);
-      drawSparkle(ctx, 0, 0, 5.2, 0.55);
-      ctx.restore();
-      drawSparkle(ctx, 0, 0, 9.8 * pulse, 1);
-      ctx.restore();
-
-      // 5. Active word with cached pixel-perfect letter-only glow (0ms blur per frame!)
-      const wordT = easeOutCubic((now - head.bornAt) / 380);
-      const fontSize = Math.round(Math.max(32, Math.min(54, w * 0.04)));
-      const textY = tipPxY + reticleR + 12 + (1 - wordT) * 7;
-      const clampedX = Math.max(100, Math.min(w - 100, tipPxX));
-      const cacheKey = `${head.id}|${fontSize}|${pal.primaryHex}`;
+      // Longer phrase endings swell gently once the star lands.
+      const wordT = easeOutCubic(elapsed / head.durationMs);
+      const fontSize = Math.round(Math.max(30, Math.min(62, w * .038, h * .068)));
+      const cacheKey = `${head.id}|${head.text}|${fontSize}|${pal.primaryHex}`;
       let wc = wordCacheRef.current;
       if (!wc || wc.key !== cacheKey) {
         // Pre-allocate once at generous size so off.width NEVER reallocates mid-song!
@@ -573,45 +315,33 @@ function CelestialStage({
           const ch = Math.min(off.height, Math.max(1, fontSize + pad * 2));
           octx.textAlign = 'center';
           octx.textBaseline = 'top';
-          // Subtle dark backing pass keeps white/pastel active words crisp even over bright white covers.
-          octx.globalAlpha = 0.42;
-          octx.fillStyle = '#000000';
-          octx.fillText(head.text, cw / 2 - 2, pad + 2);
-          octx.fillText(head.text, cw / 2 + 2, pad + 2);
-          octx.fillText(head.text, cw / 2, pad + 3);
-          octx.fillText(head.text, cw / 2, pad - 1);
-          // Fast zero-shadowBlur layered letter glow (eliminates pause->resume 18ms stalls!)
-          octx.globalAlpha = 0.18;
-          octx.fillStyle = pal.primaryHex;
-          octx.fillText(head.text, cw / 2 - 2, pad);
-          octx.fillText(head.text, cw / 2 + 2, pad);
-          octx.fillText(head.text, cw / 2, pad - 2);
-          octx.fillText(head.text, cw / 2, pad + 2);
-          octx.globalAlpha = 0.28;
-          octx.fillText(head.text, cw / 2 - 1, pad);
-          octx.fillText(head.text, cw / 2 + 1, pad);
-          octx.globalAlpha = 1;
-          octx.fillStyle = pal.primaryHex;
-          octx.fillText(head.text, cw / 2, pad);
-          octx.globalAlpha = 0.42;
+          octx.shadowColor = 'rgba(0,0,0,.92)';
+          octx.shadowBlur = 10;
+          octx.shadowOffsetY = 4;
           octx.fillStyle = '#ffffff';
-          octx.fillText(head.text, cw / 2, pad);
+          octx.fillText(head.text, cw / 2, pad, cw - 2 * pad);
+          octx.shadowOffsetY = 0;
+          octx.shadowColor = pal.primaryHex;
+          octx.shadowBlur = 5;
+          octx.globalAlpha = .46;
+          octx.fillStyle = pal.primaryHex;
+          octx.fillText(head.text, cw / 2, pad, cw - 2 * pad);
           octx.globalAlpha = 1;
+          octx.shadowBlur = 0;
           wc = { key: cacheKey, canvas: off, ctx: octx, w: cw, h: ch };
           wordCacheRef.current = wc;
         }
       }
 
       if (wc) {
-        // Soft optical unblur ghost echo converging on arrival
-        if (wordT < 0.99) {
-          const spread = (1 - wordT) * 5;
-          ctx.globalAlpha = (1 - wordT) * 0.28;
-          ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, clampedX - wc.w / 2 - spread, textY - 28, wc.w, wc.h);
-          ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, clampedX - wc.w / 2 + spread, textY - 28, wc.w, wc.h);
-        }
-        ctx.globalAlpha = wordT;
-        ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, clampedX - wc.w / 2, textY - 28, wc.w, wc.h);
+        const swell = head.emphasis ? 1 + .38 * arrival : 1;
+        const scale = Math.min((.65 + .35 * wordT) * swell, (w - 16) / wc.w);
+        const width = wc.w * scale;
+        const height = wc.h * scale;
+        const left = Math.max(8, Math.min(w - width - 8, tipPxX - width / 2));
+        const top = tipPxY + (head.above ? -1 : 1) * (radius + 9 * unit + fontSize * scale / 2) - height / 2;
+        ctx.globalAlpha = .32 + .68 * wordT;
+        ctx.drawImage(wc.canvas, 0, 0, wc.w, wc.h, left, Math.max(0, Math.min(h - height, top)), width, height);
         ctx.globalAlpha = 1;
       }
 
@@ -623,14 +353,15 @@ function CelestialStage({
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
-  }, []);
+  }, [stage, hidden]);
 
   const [ready, setReady] = useState(false);
 
-  // Fast pre-warm on track switch / Celestial mount: load display font + halo sprite
-  // + first 2 lines before fading smoothly in so the first words never stutter.
+  // Wait briefly for display fonts before revealing the canvas.
   useEffect(() => {
     let cancelled = false;
+    let revealTimer = 0;
+    let deadline = 0;
     setReady(false);
     const start = performance.now();
 
@@ -638,7 +369,8 @@ function CelestialStage({
       if (cancelled) return;
       const elapsed = performance.now() - start;
       const wait = Math.max(0, 260 - elapsed);
-      window.setTimeout(() => {
+      window.clearTimeout(deadline);
+      revealTimer = window.setTimeout(() => {
         if (!cancelled) setReady(true);
       }, wait);
     };
@@ -650,11 +382,13 @@ function CelestialStage({
     }
 
     // Hard 450ms cap so Celestial always opens fast
-    const timeout = new Promise<void>((r) => window.setTimeout(r, 450));
+    const timeout = new Promise<void>((r) => { deadline = window.setTimeout(r, 450); });
     void Promise.race([Promise.all(tasks), timeout]).then(finish);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(deadline);
+      window.clearTimeout(revealTimer);
     };
   }, [trackKey]);
 
@@ -677,7 +411,7 @@ function CelestialStage({
       <canvas
         ref={canvasRef}
         className={`fixed inset-0 z-10 pointer-events-none select-none transition-opacity duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          ready ? 'opacity-100' : 'opacity-0'
+          ready && text ? 'opacity-100' : 'opacity-0'
         }`}
         aria-hidden="true"
       />
@@ -687,7 +421,7 @@ function CelestialStage({
 
 /**
  * Verci / Novastarr inspired kinetic animated lyrics overlay.
- * Smart 45ms sampler re-renders only when the active line, word, or character changes.
+ * Visible 75ms sampler re-renders only when the active line, word, or character changes.
  */
 export function VerciLyricsOverlay({
   style,
@@ -696,44 +430,61 @@ export function VerciLyricsOverlay({
   style: Exclude<VerciLyricStyle, 'classic'>;
   paused?: boolean;
 }) {
+  const hidden = useVisualPause();
   const { data, isLoading } = useLyrics();
   const offsetMs = useLyricsSettings((s) => s.offsetMs);
   const seek = usePlayer((s) => s.seek);
   const trackKey = usePlayer((s) => s.nowPlaying?.videoId ?? '');
   const lines = useMemo(() => (data?.synced ? data.lines : []), [data]);
   const [posMs, setPosMs] = useState(0);
-  const lastKeyRef = useRef('');
+  // Keep just the active line's derived word timings, shared by sampling and rendering.
+  const wordsFor = useMemo(() => {
+    let previous: LyricLine | null = null;
+    let words: ReturnType<typeof displayWords> = [];
+    return (slice: ActiveSlice) => {
+      if (slice.current !== previous) {
+        previous = slice.current;
+        words = previous ? displayWords(previous, slice.next?.timeMs ?? null) : [];
+      }
+      return words;
+    };
+  }, [lines]);
 
   useEffect(() => {
-    if (!lines.length || paused) return;
-    lastKeyRef.current = '';
+    if (!lines.length || paused || hidden) return;
+    let lastKey = '';
+    let lastMs = -1;
     const sample = () => {
       const ph = getLyricsPlayhead();
       const audibleSec = Math.max(0, (ph?.sec ?? 0) - getAudioOutputDelaySec());
       const ms = adjustedLyricsPositionMs(Math.round(audibleSec * 1000), offsetMs);
+      if (ms === lastMs) return;
+      lastMs = ms;
       const s = sliceAt(lines, ms);
       let key: string;
-      if (style === 'code') {
+      if (style === 'chat') {
+        key = String(s.index);
+      } else if (style === 'code') {
         const len = s.current?.text.trim().length ?? 0;
         const chars = Math.max(1, Math.round(len * Math.min(1, s.progress * 1.35 + 0.08)));
         key = `${s.index}:${chars}`;
       } else {
-        const words = s.current ? displayWords(s.current, s.next?.timeMs ?? null) : [];
+        const words = wordsFor(s);
         let wIdx = -1;
         for (let i = 0; i < words.length; i++) {
           if (ms >= words[i]!.startMs) wIdx = i;
         }
         key = `${s.index}:${wIdx}`;
       }
-      if (key !== lastKeyRef.current) {
-        lastKeyRef.current = key;
+      if (key !== lastKey) {
+        lastKey = key;
         setPosMs(ms);
       }
     };
     sample();
-    const id = window.setInterval(sample, 75);
-    return () => window.clearInterval(id);
-  }, [lines, offsetMs, paused, style]);
+    const timer = window.setInterval(sample, 75);
+    return () => window.clearInterval(timer);
+  }, [lines, offsetMs, paused, style, wordsFor, hidden]);
 
   const slice = useMemo(() => sliceAt(lines, posMs), [lines, posMs]);
 
@@ -752,8 +503,11 @@ export function VerciLyricsOverlay({
     );
   }
 
+  if (style === 'chat') {
+    return <ChatLyrics key={trackKey} lines={lines} index={slice.index} seek={seek} />;
+  }
   const currentText = slice.current?.text.trim() || '♪';
-  const words = slice.current ? displayWords(slice.current, slice.next?.timeMs ?? null) : [];
+  const words = wordsFor(slice);
   const maskClass = '[mask-image:linear-gradient(180deg,transparent_0%,#000_12%,#000_88%,transparent_100%)]';
 
   if (style === 'code') {
@@ -790,67 +544,14 @@ export function VerciLyricsOverlay({
   }
 
   if (style === 'celestial') {
-    const tokens = words.length
-      ? words.map((w) => ({ text: w.text, active: slice.positionMs >= w.startMs }))
-      : currentText
-          .split(/\s+/)
-          .filter(Boolean)
-          .map((text, i, all) => ({
-            text,
-            active: slice.progress * all.length >= i - 0.08,
-          }));
-    let activeIdx = -1;
-    for (let i = 0; i < tokens.length; i++) {
-      if (tokens[i]!.active) activeIdx = i;
+    let index = -1;
+    for (let i = 0; i < words.length; i++) {
+      if (words[i]!.startMs <= slice.positionMs) index = i;
     }
-    return <CelestialStage trackKey={trackKey} lineIndex={slice.index} tokens={tokens} activeIdx={activeIdx} />;
-  }
-
-  if (style === 'chat') {
-    const tokens = words.length
-      ? words.map((w) => ({ text: w.text, active: slice.positionMs >= w.startMs }))
-      : currentText
-          .split(/\s+/)
-          .filter(Boolean)
-          .map((text, i, all) => ({
-            text,
-            active: slice.progress * all.length >= i - 0.15,
-          }));
-    return (
-      <div className={`flex h-full flex-col justify-center gap-3.5 px-2 select-none ${maskClass}`}>
-        {slice.prev?.text.trim() && (
-          <div className="max-w-[82%] self-start rounded-[20px] rounded-bl-[6px] bg-white/[0.08] px-4 py-2.5 text-[15px] leading-snug text-white/46 backdrop-blur-xl transition-opacity duration-300">
-            {slice.prev.text}
-          </div>
-        )}
-        <div
-          key={slice.index}
-          className="animate-[verci-chat-in_280ms_cubic-bezier(0.22,1,0.36,1)_both] max-w-[88%] self-end rounded-[22px] rounded-br-[6px] bg-white/94 px-5 py-3.5 text-[clamp(17px,2.1vw,24px)] leading-[1.32] font-semibold tracking-[-0.015em] text-[#09090b] shadow-[0_12px_32px_rgba(0,0,0,0.28)]"
-        >
-          {tokens.map((tok, i) => (
-            <span
-              key={`${slice.index}-${i}`}
-              className={`mr-[0.26em] inline-block transition-[opacity,filter,transform] duration-260 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                tok.active
-                  ? 'translate-y-0 scale-100 opacity-100 blur-0'
-                  : 'translate-y-[2px] scale-[0.97] opacity-18 blur-[3.5px]'
-              }`}
-            >
-              {tok.text}
-            </span>
-          ))}
-        </div>
-        {slice.next && (
-          <button
-            type="button"
-            onClick={() => seek(Math.max(0, slice.next!.timeMs / 1000))}
-            className="max-w-[78%] cursor-pointer self-start rounded-[20px] rounded-bl-[6px] bg-white/[0.06] px-4 py-2 text-left text-[14.5px] leading-snug text-white/34 transition-colors duration-200 hover:bg-white/[0.1] hover:text-white/65"
-          >
-            {slice.next.text}
-          </button>
-        )}
-      </div>
-    );
+    const word = words[index];
+    const duration = word ? (words[index + 1]?.startMs ?? word.endMs) - word.startMs : 0;
+    return <CelestialStage hidden={hidden} key={trackKey} trackKey={trackKey} currentId={`${slice.index}:${index}`}
+      text={word?.text ?? ''} duration={duration} emphasis={duration >= 560 || index === words.length - 1} />;
   }
 
   if (style === 'aurora') {

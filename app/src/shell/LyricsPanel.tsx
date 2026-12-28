@@ -1,3 +1,5 @@
+import { useUi } from '@/state/ui';
+import { useVisualPause } from './useVisualPause';
 // Registers <am-lyrics>.
 import '@uimaxbai/am-lyrics/am-lyrics.js';
 import { Check, ChevronDown, Languages, Minus, Settings2, Speech } from 'lucide-react';
@@ -63,6 +65,25 @@ let lyricFontLoaded = false;
 let sharedLyricSheet: CSSStyleSheet | null = null;
 
 /** Suppresses every residual line blur (including .scroll-exiting) while `no-blur` is active during transitions. */
+const LINE_DEPTH = `
+  @media (prefers-reduced-motion: no-preference) {
+    :host([data-full]:not([data-still])) .lyrics-container:not(.is-unsynced) .lyrics-line:is(.active,.lyrics-activest):not(.lyrics-gap) {
+      animation: wavr-settle 420ms cubic-bezier(.22,1,.36,1);
+    }
+    @keyframes wavr-settle {
+      from { translate: 0 3px; scale: .985; }
+      65% { translate: 0 -.5px; scale: 1.003; }
+      to { translate: 0 0; scale: 1; }
+    }
+    :host([data-full]:not([data-still]):not([no-blur])) .lyrics-container:not(.is-unsynced):not(:hover):not(.is-scrolling)
+    .lyrics-line:not(.active,.pre-active,.lyrics-activest,.lyrics-gap,.scroll-exiting) {
+      filter: blur(1.65px);
+      &:is(.prev-3,.next-3) { filter: blur(1.15px); }
+      &:is(.prev-2,.next-2) { filter: blur(.65px); }
+      &:is(.post-active-line,.next-active-line) { filter: none; }
+    }
+  }
+`;
 const NO_BLUR = ':host([no-blur]) .lyrics-line { filter: none !important; }';
 
 /**
@@ -132,7 +153,7 @@ function getLyricSheet(): CSSStyleSheet {
   if (!sharedLyricSheet) {
     sharedLyricSheet = new CSSStyleSheet();
     sharedLyricSheet.replaceSync(
-      HIDE_FOOTER + HIDE_HEADER + FAR_LINES + DARK_CONTRAST + WORD_HIGHLIGHT + LIGHT_THEME + FULL_SIZE + GLYPH_BLEED + NO_BLUR,
+      HIDE_FOOTER + HIDE_HEADER + FAR_LINES + DARK_CONTRAST + WORD_HIGHLIGHT + LIGHT_THEME + FULL_SIZE + GLYPH_BLEED + LINE_DEPTH + NO_BLUR,
     );
   }
   return sharedLyricSheet;
@@ -284,6 +305,7 @@ function LyricsView({
   const offsetMs = useLyricsSettings((s) => s.offsetMs);
   const offsetRef = useRef(offsetMs);
   const offsetEpochRef = useRef(0);
+  const hidden = useVisualPause();
   const [elReady, setElReady] = useState(false);
   const [romanization, setRomanization] = useState(false);
   const [translation, setTranslation] = useState(false);
@@ -412,6 +434,10 @@ function LyricsView({
   useEffect(() => {
     if (element.current) element.current.noBlur = noBlur;
   }, [noBlur]);
+  const still = useUi(s => s.motionMode === 'minimal');
+  useEffect(() => {
+    element.current?.toggleAttribute('data-still', still);
+  }, [still, full, isLightPanel]);
 
   useEffect(() => {
     const el = element.current;
@@ -441,7 +467,7 @@ function LyricsView({
     // Same guard as above: on a ttml change this effect runs in the same
     // commit that set elReady(false), with the old value still in hand, and
     // ticking then would put currentTime in Lit's ttml batch.
-    if (!elReady || paused || !el || !ttmlSettled.current) return;
+    if (hidden || !elReady || paused || !el || !ttmlSettled.current) return;
     const audio = getAudio();
     if (isRemote()) {
       // A phone is playing (wavr Connect): follow its playhead, run on between its reports.
@@ -529,7 +555,7 @@ function LyricsView({
       audio.removeEventListener('pause', hold);
       audio.removeEventListener('play', resume);
     };
-  }, [elReady, deck, videoId, ttml, mixing, paused, status]);
+  }, [elReady, deck, videoId, ttml, mixing, paused, status, hidden]);
 
   // The library toggles these on itself; read the property back after the call
   // so the buttons stay in step with what the lyrics are actually showing.

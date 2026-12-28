@@ -58,6 +58,7 @@ describe('offline saved lyrics loading', () => {
   };
 
   it('loads saved .lrc sidecar from Local Storage when playing a downloaded track offline', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     useDownloads.setState({
       downloaded: { 'dl-vid-1': 'C:\\Music\\wavr\\songs\\Offline Artist - Offline Song.m4a' },
     });
@@ -77,6 +78,7 @@ describe('offline saved lyrics loading', () => {
   });
 
   it('preserves word-synced .ttml sidecar timing when saved offline', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     useDownloads.setState({
       downloaded: { 'dl-vid-1': 'C:\\Music\\wavr\\songs\\Offline Artist - Offline Song.flac' },
     });

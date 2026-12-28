@@ -243,6 +243,13 @@ export function prefersReducedMotion(): boolean {
     : false;
 }
 
+// Cached DOM element lookups so 60fps mix animation never runs querySelector every frame.
+const charCache = new WeakMap<HTMLElement, NodeListOf<HTMLElement>>();
+const pillPartsCache = new WeakMap<
+  HTMLElement,
+  { core: HTMLElement | null; wave: HTMLElement | null; rim: HTMLElement | null; crest: HTMLElement | null }
+>();
+
 /** Updates `.mix-char` elements inside [container] in sync with the shared ripple phase. */
 export function applyMixingCharsStyle(
   container: HTMLElement,
@@ -251,7 +258,11 @@ export function applyMixingCharsStyle(
   active: boolean,
   reducedMotion: boolean,
 ): void {
-  const chars = container.querySelectorAll<HTMLElement>('.mix-char');
+  let chars = charCache.get(container);
+  if (!chars || chars.length === 0) {
+    chars = container.querySelectorAll<HTMLElement>('.mix-char');
+    if (chars.length > 0) charCache.set(container, chars);
+  }
   if (!active || reducedMotion) {
     for (const el of chars) {
       el.style.transform = '';
@@ -274,12 +285,12 @@ export function applyMixingCharsStyle(
     el.style.opacity = opacity.toFixed(3);
     el.style.textShadow =
       glow > 0.02
-        ? `0 0 ${(8 * glow).toFixed(2)}px color-mix(in srgb, var(--systemPrimary) ${(48 * glow).toFixed(1)}%, transparent)`
+        ? `0 0 ${(10 * glow).toFixed(2)}px color-mix(in srgb, var(--systemPrimary) ${(56 * glow).toFixed(1)}%, transparent)`
         : '';
   });
 }
 
-/** Updates the floating PlayerBar glass pill's synced center-outward aura, wave, and rim shimmer. */
+/** Updates the floating PlayerBar glass pill's synced center-outward aura, wave, crest, and rim shimmer. */
 export function applyPlayerBarMixStyle(
   overlay: HTMLElement,
   frame: MixFrame,
@@ -291,9 +302,17 @@ export function applyPlayerBarMixStyle(
     return;
   }
   overlay.style.opacity = frame.mixFade.toFixed(3);
-  const core = overlay.querySelector<HTMLElement>('[data-mix-core]');
-  const wave = overlay.querySelector<HTMLElement>('[data-mix-wave]');
-  const rim = overlay.querySelector<HTMLElement>('[data-mix-rim]');
+  let parts = pillPartsCache.get(overlay);
+  if (!parts) {
+    parts = {
+      core: overlay.querySelector<HTMLElement>('[data-mix-core]'),
+      wave: overlay.querySelector<HTMLElement>('[data-mix-wave]'),
+      rim: overlay.querySelector<HTMLElement>('[data-mix-rim]'),
+      crest: overlay.querySelector<HTMLElement>('[data-mix-crest]'),
+    };
+    pillPartsCache.set(overlay, parts);
+  }
+  const { core, wave, rim, crest } = parts;
 
   if (reducedMotion) {
     if (core) {
@@ -302,6 +321,7 @@ export function applyPlayerBarMixStyle(
     }
     if (wave) wave.style.opacity = '0';
     if (rim) rim.style.opacity = '0.4';
+    if (crest) crest.style.opacity = '0';
     return;
   }
 
@@ -315,15 +335,19 @@ export function applyPlayerBarMixStyle(
   const expand = wrap01(frame.ripplePhase - 0.25);
 
   if (core) {
-    core.style.opacity = (0.28 + 0.72 * centerCrest).toFixed(3);
-    core.style.transform = `scale(${(0.84 + 0.34 * centerCrest).toFixed(3)}, ${(0.9 + 0.2 * centerCrest).toFixed(3)})`;
+    core.style.opacity = (0.3 + 0.7 * centerCrest).toFixed(3);
+    core.style.transform = `scale(${(0.84 + 0.36 * centerCrest).toFixed(3)}, ${(0.9 + 0.22 * centerCrest).toFixed(3)})`;
   }
   if (wave) {
-    const waveAlpha = Math.sin(Math.PI * Math.min(1, expand * 1.15)) * (0.25 + 0.75 * amp);
+    const waveAlpha = Math.sin(Math.PI * Math.min(1, expand * 1.15)) * (0.28 + 0.72 * amp);
     wave.style.opacity = Math.max(0, waveAlpha).toFixed(3);
-    wave.style.transform = `scaleX(${(0.28 + 0.82 * expand).toFixed(3)})`;
+    wave.style.transform = `scaleX(${(0.28 + 0.84 * expand).toFixed(3)})`;
   }
   if (rim) {
-    rim.style.opacity = (0.22 + 0.78 * Math.max(centerCrest, outerCrest * 0.85)).toFixed(3);
+    rim.style.opacity = (0.26 + 0.74 * Math.max(centerCrest, outerCrest * 0.85)).toFixed(3);
+  }
+  if (crest) {
+    crest.style.opacity = (0.18 + 0.82 * centerCrest).toFixed(3);
+    crest.style.transform = `scaleX(${(0.32 + 0.68 * Math.max(centerCrest, expand * 0.7)).toFixed(3)})`;
   }
 }

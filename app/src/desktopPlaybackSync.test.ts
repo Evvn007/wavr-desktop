@@ -50,6 +50,12 @@ const thumbarActionListeners = new Set<
   (action: 'toggleShuffle' | 'previous' | 'togglePlay' | 'next' | 'cycleRepeat') => void
 >();
 
+// Tray state tests must not send fixture tracks to live lyrics providers.
+vi.mock('@/lyrics/repository', async (original) => ({
+  ...(await original<typeof import('@/lyrics/repository')>()),
+  lookupLyrics: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock('@/desktop', () => ({
   desktop: {
     platform: 'win32',
@@ -518,6 +524,9 @@ describe('useDesktopPlaybackSync', () => {
       artworkUrl: null,
       lyricLine: null,
       lyricNext: null,
+      lyricUpcoming: [],
+      positionMs: 0,
+      durationMs: 180000,
       lyricWords: null,
       lyricPositionMs: null,
       lyricPlaying: false,

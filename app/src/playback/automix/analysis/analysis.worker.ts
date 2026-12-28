@@ -132,9 +132,9 @@ const ESS_EXCELLENT = 3.5;
 /** wavr: the residual a steady beat still shows, from essentia's 11.6 ms hop and its tick wobble. */
 const TICK_JITTER_MS = 20;
 
-/** wavr: opening window for the mix-in grid (trimmed from 60s for ~2.5x faster essentia). */
+/** wavr: opening window for the mix-in grid. */
 const HEAD_SEC = 40;
-/** wavr: closing window for the mix-out grid (trimmed from 90s; never overlaps head). */
+/** wavr: closing window for the mix-out grid (never overlaps head). */
 const TAIL_SEC = 55;
 
 /** AutoMix's rhythm step (RhythmExtractor2013 -> fitGrid -> downbeat -> confidence) over [startSec, endSec). */
@@ -147,10 +147,6 @@ function rhythmGrid(ess: Essentia, samples: Float32Array, sampleRate: number, st
     rhythm.ticks.delete();
     rhythm.estimates.delete();
     rhythm.bpmIntervals.delete();
-    // essentia multifeature confidence ranges 0..5.32; wavr reads it on
-    // essentia's documented scale, where 1.5-3.5 is "good" and above is
-    // "excellent" (AutoMix divided by 5.32, so a well-tracked song topped out
-    // near 0.3 and almost nothing cleared MIN_GRID_CONFIDENCE).
     const essConfidence = Math.max(0, Math.min(1, rhythm.confidence / ESS_EXCELLENT));
     const rawFit = fitGrid(ticks);
     if (!rawFit) return null;
@@ -160,8 +156,6 @@ function rhythmGrid(ess: Essentia, samples: Float32Array, sampleRate: number, st
       bpm: fit.bpm,
       beatIntervalSec: fit.beatIntervalSec,
       firstDownbeatSec: startSec + db.firstDownbeatSec,
-      // jittery ticks (vs the constant grid) and a weak downbeat both reduce trust
-      // (wavr: less the ~20 ms essentia's own tick jitter always leaves)
       gridConfidence: essConfidence * Math.exp(-Math.max(0, fit.residualMs - TICK_JITTER_MS) / 50) * (0.5 + 0.5 * db.confidence),
     };
   } finally {

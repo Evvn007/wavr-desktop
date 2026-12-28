@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+process.env.VITE_PARTY_SERVER_URL ??= 'https://wavr-party.onrender.com';
 const DEV_URL = 'http://localhost:5173';
 const desktopDir = fileURLToPath(new URL('..', import.meta.url));
 const appDir = fileURLToPath(new URL('../../app/', import.meta.url));

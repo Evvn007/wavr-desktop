@@ -77,7 +77,7 @@ export interface Track {
    * A row from another catalogue (a Spotify playlist) that has no YouTube
    * Music version yet: still being looked for, or not found. Shown, never played.
    */
-  unavailable?: 'matching' | 'missing';
+  unavailable?: 'matching' | 'missing' | 'retry';
   /**
    * Where this row sits in a playlist the account can edit: YouTube offers
    * "Remove from playlist" in the row's own menu only then, naming the entry.

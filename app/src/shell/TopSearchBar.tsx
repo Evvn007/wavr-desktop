@@ -1,8 +1,14 @@
-import { Search, X } from 'lucide-react';
+import { History, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { config } from '@/config';
-import { loadRecentSearches, recordRecentSearch } from '@/data/recentSearches';
+import {
+  clearRecentSearches,
+  loadRecentSearches,
+  recordRecentSearch,
+  removeRecentSearch,
+  subscribeRecentSearches,
+} from '@/data/recentSearches';
 import { useSuggestions } from '@/data/music/queries';
 import { warmSpotifySearch } from '@/data/spotify/api';
 import { useCatalogueActive } from '@/data/spotify/catalogue';
@@ -29,7 +35,8 @@ export function TopSearchBar() {
   // searchSuggestions, not YouTube's completions.
   const suggestions = useSuggestions(!catalogue && open ? value : '');
   const spotify = useSpotifySearch(catalogue && open ? value : '', true);
-  const [recents, setRecents] = useState<string[]>([]);
+  const [recents, setRecents] = useState<string[]>(loadRecentSearches);
+  useEffect(() => subscribeRecentSearches(() => setRecents(loadRecentSearches())), []);
   type SuggestEntry =
     | { kind: 'query'; key: string; text: string }
     | { kind: 'artist'; key: string; text: string; id: string; subtitle: string; image: string | null }
@@ -105,7 +112,7 @@ export function TopSearchBar() {
 
   return (
     <div
-      className={`pointer-events-none fixed top-3 left-(--web-navigation-width) z-(--z-web-chrome) flex justify-center px-6 max-sm:hidden ${
+      className={`sidebar-search pointer-events-none fixed top-3 left-(--web-navigation-width) z-(--z-web-chrome) flex justify-center px-6 max-sm:hidden ${
         config.desktop ? 'right-44' : 'right-6'
       }`}
       style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
@@ -181,18 +188,50 @@ export function TopSearchBar() {
             aria-label="Search suggestions"
             className="absolute top-[calc(100%+6px)] left-0 z-(--z-contextual-menus) w-full overflow-hidden rounded-[14px] border border-white/14 bg-(--wavr-glass-background) py-1.5 shadow-[0_18px_50px_rgb(0_0_0/0.45)] [backdrop-filter:saturate(1.9)_blur(var(--wavr-glass-blur))]"
           >
-            {options.map((entry, i) => (
-              <li key={entry.key} role="option" aria-selected={i === active}>
+            {!value.trim() && recents.length > 0 && (
+              <li
+                role="presentation"
+                className="flex items-center justify-between gap-2 px-3.5 pt-1 pb-1.5"
+              >
+                <span className="text-[11px] font-semibold tracking-[0.02em] text-tertiary">
+                  Recent Searches
+                </span>
                 <button
                   type="button"
-                  className={`flex w-full items-center gap-3 px-3.5 py-2 text-left type-body ${i === active ? 'bg-quinary text-primary' : 'text-secondary hover:bg-quinary hover:text-primary'}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    clearRecentSearches();
+                    setActive(-1);
+                  }}
+                  className="cursor-pointer rounded-[6px] px-1.5 py-0.5 text-[11px] font-semibold text-key transition-colors hover:bg-quinary hover:underline"
+                >
+                  Clear
+                </button>
+              </li>
+            )}
+            {options.map((entry, i) => {
+              const isRecent = !value.trim() && entry.kind === 'query';
+              return (
+              <li
+                key={entry.key}
+                role="option"
+                aria-selected={i === active}
+                className="group/recent flex items-center"
+              >
+                <button
+                  type="button"
+                  className={`flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2 text-left type-body ${i === active ? 'bg-quinary text-primary' : 'text-secondary hover:bg-quinary hover:text-primary'}`}
                   onMouseDown={(event) => event.preventDefault()}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => pickOption(entry)}
                 >
                   {entry.kind === 'query' ? (
                     <>
-                      <Search size={14} strokeWidth={2.4} aria-hidden="true" className="flex-none" />
+                      {isRecent ? (
+                        <History size={14} strokeWidth={2.2} aria-hidden="true" className="flex-none text-tertiary" />
+                      ) : (
+                        <Search size={14} strokeWidth={2.4} aria-hidden="true" className="flex-none" />
+                      )}
                       <span className="truncate">{entry.text}</span>
                     </>
                   ) : (
@@ -215,8 +254,22 @@ export function TopSearchBar() {
                     </>
                   )}
                 </button>
+                {isRecent && (
+                  <button
+                    type="button"
+                    aria-label={`Remove “${entry.text}” from recent searches`}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      removeRecentSearch(entry.text);
+                      setActive(-1);
+                    }}
+                    className="mr-2 grid size-6 flex-none cursor-pointer place-items-center rounded-full text-tertiary opacity-0 transition-[opacity,background-color,color] group-hover/recent:opacity-100 focus-visible:opacity-100 hover:bg-quinary hover:text-primary"
+                  >
+                    <X size={13} strokeWidth={2.4} />
+                  </button>
+                )}
               </li>
-            ))}
+            );})}
           </ul>
         )}
       </form>

@@ -1,3 +1,4 @@
+import { PillAura } from './PillAura';
 import { useEffect, useRef, useState } from 'react';
 import {
   BackwardIcon,
@@ -161,12 +162,11 @@ export function PlayerBar() {
   return (
     // The side panel overlays the page; shift the pill left via transform on wide screens.
     <div
-      className="pointer-events-none absolute right-0 bottom-(--player-bottom-offset) left-(--web-navigation-width) z-[calc(var(--z-web-chrome)-1)] flex justify-center px-5 duration-(--duration-panel) ease-panel min-[1280px]:transition-transform min-[1280px]:will-change-transform min-[1280px]:data-[panel-open=true]:-translate-x-[calc(var(--side-panel-width)/2)] max-[1279px]:transition-[padding-inline-end] max-[1279px]:data-[panel-open=true]:pe-[calc(var(--side-panel-width)+20px)] max-sm:hidden"
+      className="sidebar-player pointer-events-none absolute right-0 bottom-(--player-bottom-offset) left-(--web-navigation-width) z-[calc(var(--z-web-chrome)-1)] flex justify-center px-5 duration-(--duration-panel) ease-panel min-[1280px]:transition-transform min-[1280px]:will-change-transform min-[1280px]:data-[panel-open=true]:-translate-x-[calc(var(--side-panel-width)/2)] max-[1279px]:transition-[padding-inline-end] max-[1279px]:data-[panel-open=true]:pe-[calc(var(--side-panel-width)+20px)] max-sm:hidden"
       data-panel-open={sidePanel !== null}
     >
       {/* Untransformed wrapper so FullScreenPlayer always measures the resting pill bounds. */}
       <div data-player-pill className="relative h-(--player-pill-height) w-[min(668px,100%)] rounded-pill">
-        {winterOn && inWinterSeason() && !hidden && <PillSnowCap />}
         <div
           data-pill-catching={catching || undefined}
           onAnimationEnd={() => setCatching(false)}
@@ -196,6 +196,8 @@ export function PlayerBar() {
             setFullScreen(true);
           }}
         >
+          <PillAura artwork={artworkUrl} active={playing && !hidden && fullScreenPhase === 'closed'} />
+          {winterOn && inWinterSeason() && !hidden && <div aria-hidden="true" className="winter-rim" />}
           <div
             ref={pillMixRef}
             data-mix-pill
@@ -223,7 +225,16 @@ export function PlayerBar() {
               className="absolute inset-0 rounded-pill will-change-opacity"
               style={{
                 boxShadow:
-                  'inset 0 0 0 1px color-mix(in srgb, var(--systemPrimary) 24%, transparent), inset 0 0 18px color-mix(in srgb, var(--systemPrimary) 9%, transparent)',
+                  'inset 0 0 0 1px color-mix(in srgb, var(--systemPrimary) 28%, transparent), inset 0 0 22px color-mix(in srgb, var(--systemPrimary) 12%, transparent)',
+              }}
+            />
+            <div
+              data-mix-crest
+              className="absolute bottom-0 left-1/2 h-[2px] w-[72%] -translate-x-1/2 rounded-pill will-change-[transform,opacity]"
+              style={{
+                background:
+                  'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--systemPrimary) 72%, white) 50%, transparent 100%)',
+                opacity: 0,
               }}
             />
           </div>
@@ -337,42 +348,5 @@ export function PlayerBar() {
         </div>
       </div>
     </div>
-  );
-}
-
-
-/**
- * Snow settled on top of the player pill, like the phone (Claude) build:
- * uneven soft mounds sitting on the pill's top edge, a few sparkle dots.
- * Pure decoration, pointer-events none, same winter toggle + 6 Jan
- * auto-off as WinterOverlay; unmounts with the pill when the player opens.
- */
-function PillSnowCap() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 668 20"
-      preserveAspectRatio="none"
-      className="pointer-events-none absolute -top-[9px] right-[26px] left-[26px] z-2 h-[16px] w-[calc(100%-52px)]"
-      style={{ filter: 'drop-shadow(0 1px 2px rgba(255,255,255,0.25))' }}
-    >
-      <defs>
-        <linearGradient id="pill-snow" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="rgba(255,255,255,0.96)" />
-          <stop offset="0.55" stopColor="rgba(240,246,255,0.82)" />
-          <stop offset="1" stopColor="rgba(214,228,246,0.38)" />
-        </linearGradient>
-      </defs>
-      <path
-        fill="url(#pill-snow)"
-        d="M4 19 C30 10 58 13 92 9 C126 5 150 12 188 8 C226 4 252 11 292 7 C332 3 358 10 398 6 C438 2 464 10 502 7 C540 4 566 11 600 8 C630 5 652 11 664 18 L664 20 L4 20 Z"
-      />
-      <ellipse cx="118" cy="8" rx="34" ry="4.5" fill="rgba(255,255,255,0.55)" />
-      <ellipse cx="338" cy="6" rx="42" ry="5" fill="rgba(255,255,255,0.5)" />
-      <ellipse cx="548" cy="7" rx="36" ry="4.5" fill="rgba(255,255,255,0.55)" />
-      <circle cx="176" cy="7" r="1.4" fill="rgba(255,255,255,0.95)" />
-      <circle cx="428" cy="5" r="1.2" fill="rgba(255,255,255,0.9)" />
-      <circle cx="612" cy="9" r="1.3" fill="rgba(255,255,255,0.95)" />
-    </svg>
   );
 }

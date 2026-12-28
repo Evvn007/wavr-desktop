@@ -54,7 +54,11 @@ export const exploreQuery = () =>
 export const categoriesQuery = () =>
   queryOptions({ queryKey: ['music', 'categories'], queryFn: fetchCategories, staleTime: 60 * 60_000 });
 export const searchQuery = (query: string) =>
-  queryOptions({ queryKey: ['music', 'search', query], queryFn: () => fetchSearch(query), staleTime: STALE });
+  queryOptions({
+    queryKey: ['music', 'search', query.trim().replace(/\s+/g, ' ').toLowerCase()],
+    queryFn: () => fetchSearch(query.trim()),
+    staleTime: ({ state }) => state.data?.songs.length || state.data?.top.length ? STALE : 0,
+  });
 export const browseQuery = (link: BrowseLink) =>
   queryOptions({ queryKey: ['music', 'browse', link.browseId, link.params], queryFn: () => fetchBrowse(link), staleTime: STALE });
 

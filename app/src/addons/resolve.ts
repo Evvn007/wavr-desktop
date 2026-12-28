@@ -339,22 +339,28 @@ export async function streamForKey(key: string, opts: { fresh?: boolean; forDown
 export async function searchAddons(query: string): Promise<{ key: string; row: AddonTrack; source: AddonConfig }[]> {
   await ensureAddonsLoaded();
   const sources = activeAddons();
-  const answers = await Promise.all(
-    sources.map((source) =>
-      // Android ADDON_SEARCH_TIMEOUT_MS: a slow addon is left out after
-      // 12s, not waited on (the bridge call itself allows 50s).
-      Promise.race([
+  let failures = 0;
+  const answers = await Promise.all(sources.map(async (source) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const found = await Promise.race([
         clientFor(source).search(query),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('addon search timed out')), 12_000)),
-      ])
-        .then((found) => found.filter((r) => r.id && r.title).map((row) => ({ row, source })))
-        .catch((error: unknown) => {
-          trackLog.w(`${addonName(source)}: search failed: ${describe(error)}`);
-          return [];
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('addon search timed out')), 12_000);
         }),
-    ),
-  );
+      ]);
+      return found.filter((r) => r.id && r.title).map((row) => ({ row, source }));
+    } catch (error) {
+      failures++;
+      trackLog.w(`${addonName(source)}: search failed: ${describe(error)}`);
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }));
+  if (failures && !answers.some(rows => rows.length)) {
+    throw new Error('Some search sources did not respond. Please retry.');
+  }
   return answers.flat().map(({ row, source }) => {
     remember(source.id, row);
     return { key: trackKey(source.id, row.id), row, source };

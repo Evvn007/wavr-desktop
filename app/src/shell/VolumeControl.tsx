@@ -104,7 +104,7 @@ export function VolumeControl({ open, onOpen, className, iconSize = 20 }: Volume
           aria-hidden="true"
         >
           <div
-            className="size-full origin-left bg-secondary transition-[background-color] duration-120 ease-in group-hover/volhit:bg-primary group-data-dragging/volhit:bg-primary"
+            className="volume-level size-full origin-left bg-secondary transition-[background-color] duration-120 ease-in group-hover/volhit:bg-primary group-data-dragging/volhit:bg-primary"
             style={{ transform: `scaleX(${level})` }}
           />
         </div>

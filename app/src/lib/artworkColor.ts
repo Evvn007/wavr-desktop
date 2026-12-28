@@ -1,3 +1,4 @@
+import { RecentCache, sharePending } from './recentCache';
 import { useEffect, useState } from 'react';
 import { artworkAtPixels } from './artwork';
 
@@ -10,7 +11,7 @@ export interface ArtworkColor {
   accent?: string | null;
 }
 
-const cache = new Map<string, ArtworkColor>();
+const cache = new RecentCache<ArtworkColor>(128);
 
 function hexByte(n: number): string {
   return Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
@@ -74,6 +75,8 @@ async function measure(url: string): Promise<ArtworkColor> {
   return { background: `rgb(${scale(r)}, ${scale(g)}, ${scale(b)})`, dark, accent };
 }
 
+const measureOnce = sharePending(measure);
+
 export function useArtworkColor(url: string | null | undefined): ArtworkColor | null {
   const [color, setColor] = useState<ArtworkColor | null>(() => (url ? cache.get(url) ?? null : null));
   useEffect(() => {
@@ -81,7 +84,7 @@ export function useArtworkColor(url: string | null | undefined): ArtworkColor | 
     const known = cache.get(url);
     if (known) return setColor(known);
     let live = true;
-    measure(url)
+    measureOnce(url)
       .then((measured) => {
         cache.set(url, measured);
         if (live) setColor(measured);

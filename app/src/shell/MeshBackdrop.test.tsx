@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useUi } from '@/state/ui';
 import { GRID } from '@/lib/meshPalette';
 import { MeshBackdrop } from './MeshBackdrop';
 
@@ -48,15 +49,16 @@ afterEach(() => {
 const settle = () => act(() => vi.advanceTimersByTime(500));
 
 describe('MeshBackdrop', () => {
-  it('draws about 30 times a second while playing, asking for a frame only for each', () => {
+  it.each([['balanced', 30], ['full', 60]] as const)('paces %s mode at about %i fps', (motionMode, fps) => {
+    useUi.setState({ motionMode });
     act(() => root.render(<MeshBackdrop artworkUrl={null} playing />));
     settle();
     fills = 0;
     frameRequests = 0;
     act(() => vi.advanceTimersByTime(1000));
-    expect(frameRequests).toBeLessThanOrEqual(35);
-    expect(draws()).toBeGreaterThanOrEqual(25);
-    expect(draws()).toBeLessThanOrEqual(35);
+    expect(frameRequests).toBeLessThanOrEqual(fps + 5);
+    expect(draws()).toBeGreaterThanOrEqual(fps - 5);
+    expect(draws()).toBeLessThanOrEqual(fps + 5);
   });
 
   it('holds still when not playing', () => {

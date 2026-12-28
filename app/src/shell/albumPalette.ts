@@ -1,3 +1,4 @@
+import { sharePending } from '@/lib/recentCache';
 import { useEffect, useState } from 'react';
 
 export interface AlbumPalette {
@@ -29,7 +30,11 @@ export function extractAlbumPalette(url: string): Promise<AlbumPalette> {
   const cached = paletteCache.get(url);
   if (cached) return Promise.resolve(cached);
 
-  return new Promise((resolve) => {
+  return loadPalette(url);
+}
+
+const loadPalette = sharePending((url) => {
+  return new Promise<AlbumPalette>((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.referrerPolicy = 'no-referrer';
@@ -67,7 +72,7 @@ export function extractAlbumPalette(url: string): Promise<AlbumPalette> {
           primaryRgb,
           secondaryRgb,
         };
-        if (paletteCache.size > 64) {
+        if (paletteCache.size >= 64) {
           const first = paletteCache.keys().next().value;
           if (first) paletteCache.delete(first);
         }
@@ -80,7 +85,7 @@ export function extractAlbumPalette(url: string): Promise<AlbumPalette> {
     img.onerror = () => resolve(FALLBACK_PALETTE);
     img.src = url;
   });
-}
+});
 
 export function useAlbumPalette(artworkUrl: string | null, enabled = true): AlbumPalette {
   const [palette, setPalette] = useState<AlbumPalette>(FALLBACK_PALETTE);

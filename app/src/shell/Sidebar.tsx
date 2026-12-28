@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { ArrowUpRight, CircleArrowDown, ListMusic, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react';
 import type { CSSProperties, MouseEvent } from 'react';
 import { MdOutlineExtension } from 'react-icons/md';
@@ -123,6 +124,13 @@ function SectionNavLink({
 
   return (
     <PrefetchNavLink
+      data-section=""
+      onPointerMove={(e) => {
+        if (e.pointerType !== 'mouse' || document.documentElement.dataset.motion === 'minimal') return;
+        const r = e.currentTarget.getBoundingClientRect();
+        e.currentTarget.style.setProperty('--pull', `${(e.clientX - r.left) / r.width * 5 - 2.5}px ${(e.clientY - r.top) / r.height * 4 - 2}px`);
+      }}
+      onPointerLeave={e => e.currentTarget.style.removeProperty('--pull')}
       to={target}
       end={end}
       state={{ restoreScroll: true }}
@@ -138,6 +146,7 @@ function SectionNavLink({
         onNavigate();
       }}
     >
+      <span aria-hidden="true" className="nav-glide" />
       {children}
     </PrefetchNavLink>
   );
@@ -265,13 +274,48 @@ export function Sidebar() {
   const signedIn = useSignedIn();
   const catalogue = useCatalogueActive();
   const close = () => setDrawerOpen(false);
+  const nav = useRef<HTMLElement>(null);
+  const previousMode = useRef(collapsed);
+  const pageSlide = useRef<Animation | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (previousMode.current === collapsed) return;
+    previousMode.current = collapsed;
+    const page = document.querySelector<HTMLElement>('#scrollable-page');
+    const content = page?.firstElementChild;
+    const rail = nav.current;
+    pageSlide.current?.cancel();
+    if (!page || !content || !rail || document.documentElement.dataset.motion === 'minimal' ||
+        !window.matchMedia?.('(min-width: 484px) and (prefers-reduced-motion: no-preference)').matches) return;
+    // The grid has its final width already. Follow the moving rail from its
+    // current position, including a CSS transition reversed mid-flight.
+    const delta = rail.getBoundingClientRect().width - parseFloat(getComputedStyle(page).paddingLeft);
+    const transition = rail.getAnimations?.().find(a => a instanceof CSSTransition && a.transitionProperty === 'width');
+    const timing = transition?.effect?.getComputedTiming();
+    if (!timing || Math.abs(delta) < 1) return;
+    const slide = content.animate([{ translate: `${delta}px 0` }, { translate: '0 0' }], {
+      duration: Number(timing.duration), easing: 'cubic-bezier(.22,1,.36,1)',
+    });
+    pageSlide.current = slide;
+    return () => slide.cancel();
+  }, [collapsed]);
+  const lastLink = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const link = nav.current?.querySelector<HTMLElement>('[data-section][aria-current="page"]') ?? null;
+    const last = lastLink.current;
+    lastLink.current = link;
+    if (!link || !last?.isConnected || last === link || document.documentElement.dataset.motion === 'minimal' ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const dy = last.getBoundingClientRect().top - link.getBoundingClientRect().top;
+    link.querySelector('.nav-glide')?.animate?.([{ translate: `0 ${dy}px` }, { translate: '0 0' }],
+      { duration: 340, easing: 'cubic-bezier(.22,1,.36,1)' });
+  }, [location.pathname]);
   const inSettings = isSettingsPath(location.pathname);
 
   return (
     <>
       {/* Below 484px the sidebar is a drawer opened from the top bar's menu button. */}
-      <nav
-        className="glass-pill absolute inset-y-0 left-0 text-primary opacity-100 visible z-(--z-web-chrome) flex w-(--web-navigation-width) flex-col overflow-hidden rounded-r-[22px] shadow-none! transition-[width] duration-320 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width] [contain:layout_style] after:shadow-[inset_-1px_0_0_var(--glassMaterialInnerStroke)]! max-sm:w-[min(280px,100vw)] max-sm:-translate-x-full max-sm:transition-transform max-sm:duration-(--duration-panel) max-sm:ease-panel max-sm:will-change-transform max-sm:data-[open=true]:translate-none"
+      <nav ref={nav}
+        className="glass-pill absolute inset-y-0 left-0 text-primary opacity-100 z-(--z-web-chrome) flex w-(--web-navigation-width) flex-col overflow-hidden rounded-r-[22px] shadow-none! sidebar-shell [contain:layout_style] after:shadow-[inset_-1px_0_0_var(--glassMaterialInnerStroke)]! max-sm:w-[min(280px,100vw)] max-sm:-translate-x-full max-sm:data-[open=true]:translate-none"
         data-open={drawerOpen}
         data-collapsed={collapsed}
         style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
@@ -280,16 +324,8 @@ export function Sidebar() {
         {MAC_TRAFFIC_LIGHTS && (
           <div className="relative z-1 h-10 flex-none" data-drag-region style={{ WebkitAppRegion: 'drag' } as CSSProperties} aria-hidden="true" />
         )}
-        {/* Collapsed rail is 76px: the wordmark alone is ~78px wide at size 24,
-            so side-by-side it pushed the expand button past the rail's edge,
-            where overflow-hidden clipped it away — collapse was one-way.
-            Stacked (small wordmark over the button) both stay inside. */}
         <div
-          className={
-            collapsed
-              ? 'relative z-1 flex flex-col items-center justify-center gap-1.5 px-2 py-2.5'
-              : `relative z-1 flex items-center px-4.5 ${MAC_TRAFFIC_LIGHTS ? 'h-12' : 'mt-1 h-15'}`
-          }
+          className={`sidebar-head relative z-1 flex flex-none items-center px-4.5 ${MAC_TRAFFIC_LIGHTS ? 'h-12' : 'mt-1 h-15'}`}
           data-drag-region
           style={{ WebkitAppRegion: 'drag' } as CSSProperties}
         >
@@ -307,11 +343,11 @@ export function Sidebar() {
             }}
           >
             {/* White on dark, as Apple's own wordmark; tints to the artist's colour on artist pages while leaving the text primary. */}
-            <LogoMark size={collapsed ? 13 : 24} className="transition-colors duration-200 [color:var(--artist-icon,var(--systemPrimary))]" />
+            <LogoMark size={24} className="transition-colors duration-200 [color:var(--artist-icon,var(--systemPrimary))]" />
           </PrefetchLink>
           <button
             type="button"
-            className={`${collapsed ? '' : 'ml-auto'} grid size-8 flex-none cursor-pointer place-items-center rounded-nav [app-region:no-drag] [&>*]:pointer-events-none text-secondary hover:bg-quinary hover:text-primary max-sm:hidden`}
+            className={`ml-auto grid size-8 flex-none cursor-pointer place-items-center rounded-nav [app-region:no-drag] [&>*]:pointer-events-none text-secondary hover:bg-quinary hover:text-primary max-sm:hidden`}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!collapsed}
             title={collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
@@ -370,9 +406,9 @@ export function Sidebar() {
             </button>
           )}
           {!config.desktop && <AccountButton />}
-          <div className={collapsed ? 'flex flex-col items-center gap-2' : 'flex items-center justify-between gap-2'}>
+          <div className={`sidebar-foot relative flex items-center justify-between gap-2 ${config.desktop ? 'sidebar-account' : ''}`}>
             {config.desktop ? (
-              <div className={collapsed ? 'w-full min-w-0' : 'min-w-0 flex-1'}>
+              <div className="min-w-0 flex-1">
                 <AccountButton />
               </div>
             ) : (
@@ -399,7 +435,7 @@ export function Sidebar() {
           </div>
         </div>
       </nav>
-      {drawerOpen && <div className="absolute inset-0 z-[calc(var(--z-web-chrome)-1)] hidden bg-scrim max-sm:block" onClick={close} aria-hidden="true" />}
+      <div className="sidebar-scrim absolute inset-0 z-[calc(var(--z-web-chrome)-1)] hidden bg-scrim max-sm:block" data-open={drawerOpen} onClick={close} aria-hidden="true" />
     </>
   );
 }

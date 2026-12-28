@@ -24,11 +24,26 @@ const DECK_AREA_HEIGHT = 288;
 const DECK_HEIGHT = 110;
 const DECK_TOP = 16;
 const DECK_BOTTOM_INSET = 34;
-const FRAME_COLOR = '#3A9BDC';
-const FADER_COLOR = '#F2C230';
-const SILENT_ALPHA = 0.32;
+const FADER_COLOR = '#F5C445';
+const SILENT_ALPHA = 0.28;
 const SKELETON_SWEEP_MS = 1400;
 const PREVIEW_WAIT_MS = 2500;
+
+/** Computes a subtle real harmonic compatibility label from two Camelot codes (e.g. 8A -> 8A / 9A / 8B). */
+function harmonicMatchLabel(outCode?: string | null, inCode?: string | null): string | null {
+  if (!outCode || !inCode) return null;
+  const parse = (s: string) => {
+    const m = /^(\d{1,2})([AB])$/i.exec(s.trim());
+    return m ? { num: Number(m[1]), letter: m[2]!.toUpperCase() as 'A' | 'B' } : null;
+  };
+  const a = parse(outCode);
+  const b = parse(inCode);
+  if (!a || !b) return null;
+  const dist = Math.min((a.num - b.num + 12) % 12, (b.num - a.num + 12) % 12);
+  if (a.letter === b.letter && dist === 0) return 'Exact Key';
+  if ((a.letter === b.letter && dist === 1) || (a.letter !== b.letter && dist === 0)) return 'Harmonic';
+  return null;
+}
 
 function formatDeckDuration(durationSec: number): string {
   if (!Number.isFinite(durationSec) || durationSec <= 0) return '';
@@ -177,9 +192,15 @@ function drawDeck(
     ctx.stroke();
   }
 
-  // Blue DJ deck frame around the blend region.
-  ctx.strokeStyle = FRAME_COLOR;
-  ctx.lineWidth = 2.5;
+  // Gradient DJ deck frame tinted with the track's own waveform palette.
+  const frameGrad = ctx.createLinearGradient(boxLeft, top, boxRight, floor);
+  frameGrad.addColorStop(0, withAlpha(palette.mid, outgoing ? 0.92 : 0.65));
+  frameGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.85)');
+  frameGrad.addColorStop(1, withAlpha(palette.mid, outgoing ? 0.65 : 0.92));
+
+  // Soft outer glow stroke (zero shadowBlur cost)
+  ctx.strokeStyle = withAlpha(palette.mid, 0.2);
+  ctx.lineWidth = 6.5;
   ctx.lineJoin = 'round';
   ctx.beginPath();
   if (outgoing) {
@@ -193,11 +214,51 @@ function drawDeck(
   }
   ctx.stroke();
 
-  // Golden fader curve along the frame.
+  ctx.strokeStyle = frameGrad;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (outgoing) {
+    ctx.moveTo(boxLeft, top);
+    ctx.lineTo(boxRight, top);
+    ctx.lineTo(boxRight, floor);
+  } else {
+    ctx.moveTo(boxLeft, floor);
+    ctx.lineTo(boxLeft, top);
+    ctx.lineTo(boxRight, top);
+  }
+  ctx.stroke();
+
+  // Golden fader curve with subtle luminous area fill underneath.
   if (fader.length > 0) {
-    ctx.strokeStyle = FADER_COLOR;
-    ctx.lineWidth = 2.5;
+    const faderGrad = ctx.createLinearGradient(0, centre, 0, floor);
+    faderGrad.addColorStop(0, withAlpha(FADER_COLOR, 0.24));
+    faderGrad.addColorStop(1, withAlpha(FADER_COLOR, 0.02));
+    ctx.fillStyle = faderGrad;
+    ctx.beginPath();
+    ctx.moveTo(boxLeft, floor);
+    fader.forEach((level, idx) => {
+      const x = boxLeft + (boxWidth * idx) / Math.max(1, fader.length - 1);
+      const y = floor - (floor - centre) * level;
+      ctx.lineTo(x, y);
+    });
+    ctx.lineTo(boxRight, floor);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = withAlpha(FADER_COLOR, 0.28);
+    ctx.lineWidth = 5;
     ctx.lineJoin = 'round';
+    ctx.beginPath();
+    fader.forEach((level, idx) => {
+      const x = boxLeft + (boxWidth * idx) / Math.max(1, fader.length - 1);
+      const y = floor - (floor - centre) * level;
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    ctx.strokeStyle = FADER_COLOR;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     fader.forEach((level, idx) => {
       const x = boxLeft + (boxWidth * idx) / Math.max(1, fader.length - 1);
@@ -217,16 +278,16 @@ function DeckHeader({ deck }: { deck: MixDeckView }) {
   return (
     <div className="flex w-full items-center gap-3 px-3.5">
       {unknown ? (
-        <div className="size-[46px] flex-none animate-pulse rounded-[6px] bg-white/10" />
+        <div className="size-[46px] flex-none animate-pulse rounded-[8px] bg-white/10 ring-1 ring-white/10" />
       ) : art ? (
         <img
           src={art}
           alt=""
           referrerPolicy="no-referrer"
-          className="size-[46px] flex-none rounded-[6px] bg-white/8 object-cover"
+          className="size-[46px] flex-none rounded-[8px] bg-white/8 object-cover shadow-[0_6px_18px_rgba(0,0,0,0.45)] ring-1 ring-white/14"
         />
       ) : (
-        <div className="size-[46px] flex-none rounded-[6px] bg-white/8" />
+        <div className="size-[46px] flex-none rounded-[8px] bg-white/8 ring-1 ring-white/10" />
       )}
 
       <div className="min-w-0 flex-1">
@@ -326,18 +387,40 @@ function MixDecks({
         const p = getMixProgress();
         if (p !== null) {
           const x = width * (MIX_BOX_START + (MIX_BOX_END - MIX_BOX_START) * p);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-          ctx.lineWidth = 1.5;
+          const y0 = DECK_TOP - 8;
+          const y1 = bottomDeck + DECK_HEIGHT + 8;
+          // Soft ambient beam glow (zero shadowBlur lag)
+          const beam = ctx.createLinearGradient(x - 16, 0, x + 16, 0);
+          beam.addColorStop(0, 'rgba(255, 255, 255, 0)');
+          beam.addColorStop(0.5, 'rgba(255, 255, 255, 0.22)');
+          beam.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = beam;
+          ctx.fillRect(x - 16, y0, 32, y1 - y0);
+
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
-          ctx.moveTo(x, DECK_TOP - 6);
-          ctx.lineTo(x, bottomDeck + DECK_HEIGHT + 6);
+          ctx.moveTo(x, y0);
+          ctx.lineTo(x, y1);
           ctx.stroke();
+
+          // Crisp diamond caps at top & bottom of the playhead
+          ctx.fillStyle = '#ffffff';
+          for (const cy of [y0, y1]) {
+            ctx.beginPath();
+            ctx.moveTo(x, cy - 3.5);
+            ctx.lineTo(x + 3.5, cy);
+            ctx.lineTo(x, cy + 3.5);
+            ctx.lineTo(x - 3.5, cy);
+            ctx.closePath();
+            ctx.fill();
+          }
         }
       }
     };
 
     const tick = () => {
-      paint();
+      if (!document.hidden) paint();
       if (animating) raf = requestAnimationFrame(tick);
     };
 
@@ -359,23 +442,55 @@ function MixDecks({
         ? '1 Bar'
         : `${bars} Bars`;
 
+  const harmonic = harmonicMatchLabel(view.outgoing.camelot?.code, view.incoming.camelot?.code);
+  const bpmShift =
+    view.outgoing.bpm > 0 && view.incoming.bpm > 0 && Math.round(view.outgoing.bpm) !== Math.round(view.incoming.bpm)
+      ? `${Math.round(view.outgoing.bpm)} → ${Math.round(view.incoming.bpm)}`
+      : null;
+
   return (
     <div ref={hostRef} className="relative w-full" style={{ height: DECK_AREA_HEIGHT }}>
       <div
-        className="pointer-events-none absolute top-0 rounded-[14px] bg-[#1E1E1E]/85"
+        className="pointer-events-none absolute top-0 rounded-[14px] ring-1 ring-white/10"
         style={{
           left: `${MIX_BOX_START * 100}%`,
           width: `${(MIX_BOX_END - MIX_BOX_START) * 100}%`,
           height: DECK_AREA_HEIGHT - 20,
+          background: `linear-gradient(180deg, ${withAlpha(outPalette.mid, 0.08)} 0%, rgba(24,24,28,0.82) 50%, ${withAlpha(inPalette.mid, 0.08)} 100%)`,
         }}
         aria-hidden="true"
       />
       <canvas ref={canvasRef} className="block size-full" />
       <div
-        className="absolute bottom-0 -translate-x-1/2 rounded-[14px] bg-[#2A2A2A] px-3 py-1.5 text-[13px] leading-[17px] font-medium text-white"
+        className="absolute bottom-0 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/12 bg-white/8 px-3.5 py-1.5 text-[12.5px] leading-[16px] font-medium whitespace-nowrap text-white backdrop-blur-md"
         style={{ left: `${((MIX_BOX_START + MIX_BOX_END) / 2) * 100}%` }}
       >
-        {pending ? <div className="h-[13px] w-11 animate-pulse rounded-[4px] bg-white/15" /> : chipLabel}
+        {pending ? (
+          <div className="h-[13px] w-11 animate-pulse rounded-[4px] bg-white/15" />
+        ) : (
+          <>
+            <span className="tabular-nums">{chipLabel}</span>
+            {harmonic && (
+              <>
+                <span className="h-2.5 w-px bg-white/18" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-white/78">
+                  <span
+                    className="size-1.5 rounded-full"
+                    style={{ backgroundColor: view.outgoing.camelot?.color ?? FADER_COLOR }}
+                    aria-hidden="true"
+                  />
+                  {harmonic}
+                </span>
+              </>
+            )}
+            {!harmonic && bpmShift && (
+              <>
+                <span className="h-2.5 w-px bg-white/18" aria-hidden="true" />
+                <span className="tabular-nums text-white/62">{bpmShift}</span>
+              </>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
@@ -621,7 +736,10 @@ function AutomixOverviewModal() {
         aria-modal="true"
         aria-label="Automix overview"
         data-automix-overview
-        className="relative flex w-[min(480px,calc(100vw-32px))] animate-zoom flex-col items-center gap-3 rounded-[24px] bg-[#0D0D0D]/94 py-3.5 text-white shadow-[0_24px_64px_rgba(0,0,0,0.65)] ring-1 ring-white/10 backdrop-blur-[calc(var(--wavr-glass-blur)*2.5)]"
+        className="relative flex w-[min(480px,calc(100vw-32px))] animate-zoom flex-col items-center gap-3 overflow-hidden rounded-[24px] border border-white/12 bg-[#09090b]/88 py-3.5 text-white shadow-[0_28px_72px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[calc(var(--wavr-glass-blur)*2.5)]"
+        style={{
+          backgroundImage: `radial-gradient(280px 180px at 8% 0%, ${withAlpha(outPalette.mid, 0.16)}, transparent 72%), radial-gradient(280px 180px at 92% 100%, ${withAlpha(inPalette.mid, 0.16)}, transparent 72%)`,
+        }}
       >
         <DeckHeader deck={view.outgoing} />
         <MixDecks view={view} outPalette={outPalette} inPalette={inPalette} />

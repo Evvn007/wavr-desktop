@@ -248,6 +248,16 @@ function getPillClipPath(): string {
   return `inset(${top}px ${right}px ${bottom}px ${left}px round ${Math.round(r.height / 2)}px)`;
 }
 
+function coverIris() {
+  const r = document.querySelector('[data-pill-artwork]')?.getBoundingClientRect();
+  if (!r?.width || !r.height) return null;
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  const circle = (size: number) => `circle(${Math.ceil(size)}px at ${x}px ${y}px)`;
+  return { start: circle(r.width / 2), end: circle(radius) };
+}
+
 const OPEN_CLIP = 'inset(0px 0px 0px 0px round 0px)';
 
 /** Computes the FLIP transform placing the cover directly over the pill thumbnail. */
@@ -438,6 +448,7 @@ export function FullScreenPlayer() {
   });
   const pickLyricStyle = (next: VerciLyricStyle) => {
     setLyricStyle(next);
+    if (panel !== 'lyrics') togglePanel('lyrics');
     localStorage.setItem('wavr:exp-lyric-style', next);
   };
   const toggleRimGlow = () => {
@@ -477,7 +488,7 @@ export function FullScreenPlayer() {
       animsRef.current = [];
     };
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reducedMotion = document.documentElement.dataset.motion === 'minimal' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const launchOpen = (fromClip: string, fromArt: string | null, fromOpacity = 1) => {
       hasOpenedRef.current = true;
@@ -491,7 +502,7 @@ export function FullScreenPlayer() {
       if (!reducedMotion) {
         root.style.willChange = 'clip-path, opacity';
         const nextAnims: Animation[] = [];
-        const clipAnim = runAnim(root, [{ clipPath: fromClip }, { clipPath: OPEN_CLIP }], {
+        const clipAnim = runAnim(root, [{ clipPath: fromClip }, { clipPath: fromClip.startsWith('circle(') ? (coverIris()?.end ?? 'circle(150%)') : OPEN_CLIP }], {
           duration: 420,
           easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
         });
@@ -524,7 +535,8 @@ export function FullScreenPlayer() {
         return;
       }
 
-      const pillClip = getPillClipPath();
+      const iris = !reducedMotion && !(panel === 'lyrics' && lyricStyle === 'celestial') ? coverIris() : null;
+      const pillClip = iris?.start ?? getPillClipPath();
       const artFlip = reducedMotion ? null : artFlipTransform(artSlotRef.current, playingRef.current);
 
       root.dataset.fsPhase = 'entering';
@@ -564,7 +576,7 @@ export function FullScreenPlayer() {
       root.style.transition = '';
       if (artFly) artFly.style.transform = '';
 
-      const pillClip = getPillClipPath();
+      const pillClip = cur.clip.startsWith('circle(') ? (coverIris()?.start ?? 'circle(0%)') : getPillClipPath();
       const artFlip = reducedMotion ? null : artFlipTransform(artSlotRef.current, playingRef.current);
 
       root.dataset.fsPhase = 'closing';
@@ -881,6 +893,7 @@ export function FullScreenPlayer() {
         aria-modal="true"
         aria-label="Now Playing"
         data-full-screen
+        data-celestial={showLyrics && lyricStyle === 'celestial' || undefined}
         style={{ '--lyrics-w': `${lyricsW}px` } as CSSProperties}
         data-fs-theme={fullScreenTheme}
         data-paused={!playing || undefined}
@@ -906,9 +919,19 @@ export function FullScreenPlayer() {
         paused={isClosing || (showLyrics && lyricStyle === 'celestial')}
         variant={fullScreenTheme}
       />
+      {showLyrics && lyricStyle === 'celestial' && !video && nowPlaying.artworkUrl && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <img
+            alt=""
+            src={highestArtwork(nowPlaying.artworkUrl)}
+            className="size-full scale-110 object-cover opacity-50 blur-[20px] saturate-125"
+          />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(4,5,10,0.18),rgba(4,5,10,0.68))]" />
+        </div>
+      )}
       {showLyrics && lyricStyle === 'celestial' && video && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden bg-black">
-          <VideoSurface fit="cover" className="size-full scale-105 blur-[18px] brightness-[0.62]" />
+          <VideoSurface fit="cover" className="size-full scale-105 blur-[3px] brightness-[0.44]" />
         </div>
       )}
       {theater && !(showLyrics && lyricStyle === 'celestial') && (
@@ -940,7 +963,7 @@ export function FullScreenPlayer() {
       {/* Experimental Verci/Novastarr lyric style & Lumn rim glow switcher (minimal, no card shape) */}
       <div
         data-fs-corner
-        className={`absolute top-[22px] left-16 z-20 flex items-center gap-3.5 transition-opacity duration-300 max-sm:hidden ${hidden}`}
+        className={`absolute top-[22px] left-16 z-20 flex items-center gap-3.5 transition-opacity duration-300 max-sm:max-w-[calc(100vw-9rem)] max-sm:overflow-x-auto ${hidden}`}
         role="group"
         aria-label="Visual style"
       >
@@ -955,15 +978,16 @@ export function FullScreenPlayer() {
           <button
             key={id}
             type="button"
+            aria-pressed={showLyrics && lyricStyle === id}
             onClick={() => pickLyricStyle(id)}
             className={`relative cursor-pointer py-1 text-[12px] font-medium tracking-[0.01em] transition-[color,opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.95] ${
-              lyricStyle === id
+              showLyrics && lyricStyle === id
                 ? 'text-white'
                 : 'text-white/45 hover:text-white/82'
             }`}
           >
             {label}
-            {lyricStyle === id && (
+            {showLyrics && lyricStyle === id && (
               <span
                 className="absolute inset-x-0 -bottom-0.5 h-[1.5px] rounded-full bg-white/90"
                 aria-hidden="true"
@@ -1085,6 +1109,14 @@ export function FullScreenPlayer() {
             <div ref={artFlyRef} className="origin-center">
               {/* Shrinks a touch while paused, as Apple's does. Beside a column, a music video plays here at 16:9. */}
               <div
+                data-depth={!video && !(showLyrics && lyricStyle === 'celestial') || undefined}
+                onPointerMove={(event) => {
+                  const cover = event.currentTarget;
+                  if (!cover.dataset.depth || event.pointerType !== 'mouse' || document.documentElement.dataset.motion === 'minimal') return;
+                  const r = cover.getBoundingClientRect();
+                  cover.style.setProperty('--light-x', `${100 * (event.clientX - r.left) / r.width}%`);
+                  cover.style.setProperty('--light-y', `${100 * (event.clientY - r.top) / r.height}%`);
+                }}
                 className={`relative rounded-[10px] shadow-[0_8px_32px_#00000040] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none ${
                   showLyrics && lyricStyle === 'celestial'
                     ? 'w-full'
@@ -1159,6 +1191,7 @@ export function FullScreenPlayer() {
                         }
                       }}
                       style={artTransition ? { transitionDuration: `${ART_TRANSITION_MS}ms` } : undefined}
+                      data-blend={!!previousArtwork || undefined}
                       className={`${artworkLayer} data-loaded:opacity-100${artTransition ? '' : ' transition-none'}`}
                       src={highestArtwork(nowPlaying.artworkUrl)}
                       alt=""

@@ -70,7 +70,7 @@ export async function fetchSpotifyTracks(playlistId: string, onPage: (soFar: Spo
 }
 
 /** A Spotify row as a list row, before its YouTube Music version is known. */
-export function pendingTrack(track: SpotifyTrack, unavailable: 'matching' | 'missing' = 'matching'): Track {
+export function pendingTrack(track: SpotifyTrack, unavailable: NonNullable<Track['unavailable']> = 'matching'): Track {
   return {
     videoId: `spotify:${track.id}`,
     spotifyId: track.id,
@@ -96,23 +96,10 @@ export function candidateOf(track: Track): MatchCandidate {
   };
 }
 
-/** A found match is kept; a miss expires quickly so a transient error isn't "Not found" for long. */
-const matched = new Map<string, { track: Track | null; until: number }>();
+// Share in-flight requests across surfaces. A miss must never block a fresh search or click.
+const matched = new Map<string, Track>();
 const matching = new Map<string, Promise<Track | null>>();
-const MATCH_MISS_TTL_MS = 15_000;
 
-/**
- * The YouTube Music song that is [track], or null if there is none:
- * the best candidate by title, artist, length and album, and failing that
- * the search's first hit (SpotifyImporter.matchTrack). Single-flight per
- * Spotify id: the same track in Search, a playlist and Home at once used
- * to run one YouTube search per surface.
- *
- * A search that errors or comes back empty is retried with the matcher's
- * other query shapes before the row is called missing, and a miss is only
- * cached briefly — caching it for the session turned one transient failure
- * into a permanently dead "Not found" row.
- */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
@@ -145,7 +132,7 @@ async function runLimitedMatch<T>(work: () => Promise<T>): Promise<T> {
 
 export function matchToYouTube(track: SpotifyTrack): Promise<Track | null> {
   const hit = matched.get(track.id);
-  if (hit && Date.now() < hit.until) return Promise.resolve(hit.track);
+  if (hit) return Promise.resolve(hit);
   const flying = matching.get(track.id);
   if (flying) return flying;
   const run = runLimitedMatch(async (): Promise<Track | null> => {
@@ -203,9 +190,9 @@ export function matchToYouTube(track: SpotifyTrack): Promise<Track | null> {
           thumbnail: found.thumbnail ?? track.imageUrl,
         }
       : null;
-    // Never cache transient errors/timeouts as "Not found" for 15s.
-    if (result || !sawError) {
-      matched.set(track.id, { track: result, until: result ? Number.POSITIVE_INFINITY : Date.now() + MATCH_MISS_TTL_MS });
+    if (!result && sawError) throw new Error('Song matching temporarily unavailable');
+    if (result) {
+      matched.set(track.id, result);
       if (matched.size > 500) matched.delete(matched.keys().next().value!);
     }
     return result;

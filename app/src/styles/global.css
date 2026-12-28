@@ -787,34 +787,94 @@ nav, nav a, nav button, nav input, main a, main button, main input, [role='butto
 button, a, input, select, textarea, [data-player-pill] { -webkit-app-region: no-drag !important; }
 nav a, nav button { pointer-events: auto; cursor: pointer; }
 
-/* Collapsed sidebar: icon rail only, page reclaims the width.
-   Instead of animating an inherited @property on :root (which forces a full
-   DOM + @container reflow on every frame and lags the frosted glass blur),
-   keep the variable instant and animate the sidebar width + label fade
-   smoothly with cubic-bezier(0.22, 1, 0.36, 1). */
-:root[data-sidebar='collapsed'] { --web-navigation-width: 76px; }
-@media (min-width: 484px) {
-  nav .nav-label,
-  nav .nav-section,
-  nav .truncate {
-    transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-    white-space: nowrap;
-  }
-  nav[data-collapsed='false'] .nav-label,
-  nav[data-collapsed='false'] .nav-section,
-  nav[data-collapsed='false'] .truncate {
-    animation: nav-label-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  nav[data-collapsed='true'] .nav-label,
-  nav[data-collapsed='true'] .nav-section,
-  nav[data-collapsed='true'] .truncate { display: none; }
-  nav[data-collapsed='true'] a, nav[data-collapsed='true'] button { justify-content: center; }
-  /* Account pill text ("Continue with Spotify") can't fit the rail; icon only. */
-  nav[data-collapsed='true'] button > span:not([class]) { display: none; }
+/* Only the rail and the small chrome elements resize during a toggle. */
+:root {
+  --rail-ease: cubic-bezier(.22,1,.36,1);
+  --rail-time: 280ms;
 }
-@keyframes nav-label-in {
-  from { opacity: 0; transform: translateX(-6px); }
-  to { opacity: 1; transform: translateX(0); }
+.sidebar-scrim {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 190ms ease-out;
+}
+.sidebar-scrim[data-open=true] { opacity: 1; pointer-events: auto; }
+@media (width < 484px) {
+  nav.sidebar-shell {
+    transition: translate 255ms var(--rail-ease), visibility 0s 255ms;
+    visibility: hidden;
+  }
+  nav.sidebar-shell[data-open=true] {
+    visibility: visible;
+    transition-delay: 0s;
+    transition-duration: 310ms, 0s;
+  }
+  .sidebar-shell [data-section] { min-height: 44px; }
+}
+@media (min-width: 484px) {
+  :root[data-sidebar='collapsed'] { --web-navigation-width: 76px; }
+  nav.sidebar-shell, .sidebar-shade {
+    transition: width var(--rail-time) var(--rail-ease), background-color .45s ease;
+  }
+  .sidebar-search { transition: left var(--rail-time) var(--rail-ease); }
+  .sidebar-player {
+    transition: left var(--rail-time) var(--rail-ease), transform var(--duration-panel) var(--ease-out-panel), padding-inline-end var(--duration-panel) var(--ease-out-panel);
+  }
+  .sidebar-head > a {
+    position: absolute;
+    transform-origin: left center;
+    transition: transform var(--rail-time) var(--rail-ease);
+  }
+  .sidebar-head > button {
+    position: absolute;
+    right: 18px;
+    transition: translate var(--rail-time) var(--rail-ease);
+  }
+  .sidebar-shell .nav-label, .sidebar-shell .nav-section, .sidebar-shell .truncate {
+    white-space: nowrap;
+    transition: opacity 160ms ease-out 50ms, translate 220ms var(--rail-ease) 35ms;
+  }
+  .sidebar-shell .nav-section {
+    overflow: hidden;
+    height: 23px;
+    transition: height var(--rail-time) var(--rail-ease), margin-top var(--rail-time) var(--rail-ease), opacity 150ms ease;
+  }
+  .sidebar-shell [data-section] > .inline-grid {
+    position: relative;
+    left: 0;
+    transition: left var(--rail-time) var(--rail-ease), translate 230ms var(--rail-ease), color 420ms;
+  }
+  .sidebar-foot.sidebar-account {
+    height: 40px;
+    transition: height var(--rail-time) var(--rail-ease);
+  }
+  .sidebar-account > div { position: absolute; top: 0; inset-inline: 0 36px; }
+  .sidebar-account > a { position: absolute; bottom: 6px; right: 0; }
+  .sidebar-account > div, .sidebar-account > a {
+    transition: inset-inline-end var(--rail-time) var(--rail-ease), right var(--rail-time) var(--rail-ease), bottom var(--rail-time) var(--rail-ease);
+  }
+  nav[data-collapsed=true] {
+    & .sidebar-head > a { transform: translate(-1px,-18px) scale(.54); }
+    & .sidebar-head > button { translate: -4px 10px; }
+    & .nav-label, & .nav-section, & .truncate {
+      opacity: 0;
+      translate: -5px 0;
+      transition-delay: 0s;
+      transition-duration: 90ms;
+    }
+    & .nav-section { height: 8px; margin-top: 4px; transition-duration: var(--rail-time), var(--rail-time), 85ms; }
+    & [data-section] > .inline-grid { left: 4px; }
+    & .sidebar-account { height: 76px; }
+    & .sidebar-account > div { inset-inline-end: 0; }
+    & .sidebar-account > a { right: 12px; bottom: 0; }
+    & .sidebar-foot:not(.sidebar-account) > a:first-child { display: none; }
+    & .sidebar-foot:not(.sidebar-account) { justify-content: center; }
+    & button > span:not([class]), & a > span:not([class]) { display: none; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  nav.sidebar-shell, nav.sidebar-shell *, .sidebar-shade, .sidebar-player, .sidebar-search, .sidebar-scrim {
+    transition: none !important;
+  }
 }
 
 /* Maximized / OS-fullscreen: drag strips stop dragging, so grabbing the
@@ -853,10 +913,6 @@ nav a, nav button { pointer-events: auto; cursor: pointer; }
   0%, 100% { opacity: 0.72; }
   30% { opacity: 1; }
   55% { opacity: 0.8; }
-}
-@keyframes verci-chat-in {
-  from { opacity: 0; transform: translateY(10px) scale(0.95); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes verci-celestial-line {
   from { opacity: 0; filter: blur(6px); }

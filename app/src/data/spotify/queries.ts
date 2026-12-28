@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import type { SpotifyTrack } from '@wavr/shared/bridge';
 import type { Track } from '@/data/music/types';
 import { useSpotifyAuth, useSpotifySignedIn } from '@/extension/useSpotifyAuth';
@@ -120,7 +120,7 @@ class PlaylistJob {
       }, 30_000),
     );
     const track = this.source[index];
-    if (track && row?.unavailable === 'missing') {
+    if (track && (row?.unavailable === 'missing' || row?.unavailable === 'retry')) {
       const rows = [...this.state.rows];
       rows[index] = pendingTrack(track, 'matching');
       this.emit({ rows });
@@ -147,11 +147,11 @@ class PlaylistJob {
 
   /** Missing rows go back to matching, at most once per 20s unless forced. */
   private rematchMissing(force = false) {
-    if (!this.state.rows.some((r) => r.unavailable === 'missing')) return;
+    if (!this.state.rows.some((r) => (r.unavailable === 'missing' || r.unavailable === 'retry'))) return;
     if (!force && Date.now() - this.lastMissRetryAt < 20_000) return;
     this.lastMissRetryAt = Date.now();
     const rows = this.state.rows.map((r, i) =>
-      r.unavailable === 'missing' && this.source[i] ? pendingTrack(this.source[i]!) : r,
+      (r.unavailable === 'missing' || r.unavailable === 'retry') && this.source[i] ? pendingTrack(this.source[i]!) : r,
     );
     this.emit({ rows });
     this.pump();
@@ -196,14 +196,13 @@ class PlaylistJob {
       if (index < 0) return;
       this.inFlight.add(index);
       const track = this.source[index]!;
-      void Promise.race([
-        matchToYouTube(track),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000)),
-      ])
-        .catch(() => null)
+      // Each provider attempt already has a timeout. Queue time must not
+      // turn a slow match into a miss or discard the eventual playable row.
+      void matchToYouTube(track)
+        .catch(() => undefined)
         .then((found) => {
           const rows = [...this.state.rows];
-          rows[index] = found ?? pendingTrack(track, 'missing');
+          rows[index] = found ?? pendingTrack(track, found === undefined ? 'retry' : 'missing');
           this.emit({ rows });
           const timer = this.playWaiterTimers.get(index);
           if (timer !== undefined) {
@@ -265,7 +264,7 @@ export function useSpotifyRows(playlistId: string | null): SpotifyRows & {
   );
   return {
     ...state,
-    retry: () => current?.retry(),
+    retry: useCallback(() => current?.retry(), [current]),
     requestPlay: (index: number, play: (rows: Track[], index: number) => void) => current?.requestPlay(index, play),
   };
 }
@@ -287,13 +286,14 @@ const noSubscribe = () => () => undefined;
  *  stays on screen while the narrower search runs. */
 export function useSpotifySearch(query: string, fast = true) {
   const signedIn = useSpotifySignedIn();
-  const key = query.trim().toLowerCase();
+  const key = query.trim().replace(/\s+/g, ' ').toLowerCase();
   return useQuery({
     queryKey: ['spotify', 'data', 'search', key, fast ? 'fast' : 'full'],
     queryFn: () =>
       fast ? spotifyTypeaheadGate.run(key, () => searchSpotifyCatalog(key, true)) : searchSpotifyCatalog(key, false),
     enabled: signedIn && !!key,
-    staleTime: 180_000, gcTime: 10 * 60_000,
+    staleTime: (query) => query.state.data?.tracks.length ? 180_000 : 0,
+    gcTime: 10 * 60_000,
     retry: (count, error) => !fast && isBusySearchError(error) && count < 2,
     retryDelay: (count) => Math.min(8_000, 3_000 * 2 ** count),
     select: (data) => ({
@@ -318,12 +318,12 @@ export function useSpotifySearch(query: string, fast = true) {
 }
 /** Warms a search before it is picked (recent-search rows, hover/focus). */
 export function prefetchSpotifySearch(query: string): void {
-  const key = query.trim().toLowerCase();
+  const key = query.trim().replace(/\s+/g, ' ').toLowerCase();
   if (!key) return;
   void queryClient.prefetchQuery({
     queryKey: ['spotify', 'data', 'search', key, 'full'],
     queryFn: () => searchSpotifyCatalog(key, false),
-    staleTime: 180_000,
+    staleTime: (query) => query.state.data?.tracks.length ? 180_000 : 0,
     retry: (count, error) => isBusySearchError(error) && count < 2,
     retryDelay: (count) => Math.min(8_000, 3_000 * 2 ** count),
   });
@@ -356,7 +356,7 @@ export function useSpotifyTrackRows(
   const state = useSyncExternalStore(current ? current.subscribe : noSubscribe, () => current?.state ?? EMPTY_ROWS);
   return {
     ...state,
-    retry: () => current?.retry(),
+    retry: useCallback(() => current?.retry(), [current]),
     requestPlay: (index: number, play: (rows: Track[], index: number) => void) => current?.requestPlay(index, play),
   };
 }

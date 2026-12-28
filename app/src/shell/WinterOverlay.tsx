@@ -1,186 +1,139 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { inNewYearWindow, inWinterSeason, useWinterTheme } from '@/data/winterTheme';
 import { useUi } from '@/state/ui';
+import { useVisualPause } from './useVisualPause';
+import './WinterOverlay.css';
 
-/**
- * Christmas / New Year decoration, matched to the phone's WinterOverlay:
- * soft bokeh snow in depth layers (big blurred flakes near, tiny sharp ones
- * far), one subtle string of warm lights along the top, a faint snow drift
- * at the bottom. New Year window swaps snow for sparse gold sparkles.
- *
- * Smoothness rules (the old version felt glitchy):
- * - No shadowBlur anywhere: glows are pre-rendered sprites drawn with
- *   drawImage, so a frame is just blits, never per-bulb shadow passes.
- * - Flake count scales with window width and is capped; DPR is capped.
- * - Motion uses smoothed dt and per-flake sway, so a dropped frame does
- *   not make the snow jump.
- * - Pauses when the window is hidden; honours prefers-reduced-motion
- *   with a single static frame; fades in instead of popping.
- * Pure decoration: pointer-events none, below modals. Auto-off 6 Jan 2027.
- * Never in the player: the moment the full-screen player starts opening
- * the overlay unmounts (animation stopped too), and it only returns once
- * the player is fully closed.
- */
-export function WinterOverlay() {
-  const on = useWinterTheme((s) => s.on);
-  const playerOpen = useUi((s) => s.fullScreenPhase !== 'closed');
+// Bake the vertical light curtains once. Only their transforms move during playback.
+function Curtain({ far }: { far: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const [shown, setShown] = useState(false);
-
   useEffect(() => {
-    if (!on || playerOpen || !inWinterSeason()) return;
+    const ctx = ref.current?.getContext('2d');
+    if (!ctx) return;
+    const width = 960, height = 320;
+    ctx.clearRect(0, 0, width, height);
+    for (let i = 0; i < width; i++) {
+      const x = i / width;
+      const wave = Math.sin(8 * x + (far ? 1 : 3.8));
+      const fold = Math.sin(21 * x + wave * 2.3);
+      const y = height * (.37 + .15 * wave + .058 * fold + .016 * Math.sin(48 * x));
+      const depth = 132 + 74 * Math.sin(11 * x + 1);
+      const blend = Math.min(1, Math.max(0, (x - .28) * 2.4));
+      const rgb = far ? '121, 151, 255' : `84, ${Math.round(191 + 43 * blend)}, ${Math.round(238 - 41 * blend)}`;
+      const grad = ctx.createLinearGradient(0, y - depth, 0, y + 46);
+      grad.addColorStop(0, 'transparent');
+      grad.addColorStop(.52, 'rgba(' + rgb + ',.12)');
+      grad.addColorStop(.76, 'rgba(' + rgb + ',.44)');
+      grad.addColorStop(.94, 'rgba(' + rgb + ',.035)');
+      grad.addColorStop(1, 'transparent');
+      ctx.fillStyle = grad;
+      const ripples = .84 + .09 * Math.sin(130 * x + 5 * wave) + .07 * Math.sin(410 * x);
+      ctx.globalAlpha = ripples * (.42 - .29 * Math.cos(12 * x + (far ? 2 : 4)));
+      ctx.fillRect(i, 0, 1, height);
+    }
+  }, [far]);
+  return <canvas className="winter-veil" ref={ref} width={960} height={320} />;
+}
+
+function useSeason() {
+  const on = useWinterTheme(s => s.on);
+  const closed = useUi(s => s.fullScreenPhase === 'closed');
+  return on && closed && inWinterSeason();
+}
+
+export function WinterSky() {
+  const enabled = useSeason();
+  const paused = useVisualPause();
+  const minimal = useUi(s => s.motionMode === 'minimal');
+  if (!enabled) return null;
+  return (
+    <div className="winter-sky" aria-hidden="true" data-still={minimal || undefined} data-paused={paused || undefined}>
+      <Curtain far />
+      <Curtain far={false} />
+    </div>
+  );
+}
+
+export function WinterOverlay() {
+  const enabled = useSeason();
+  const paused = useVisualPause();
+  const motion = useUi(s => s.motionMode);
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
     const canvas = ref.current;
     const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
-    const newYear = inNewYearWindow();
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    // Pre-rendered soft-dot sprite: radial falloff, drawn scaled per flake.
+    if (!canvas || !ctx || !enabled || paused) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const champagne = inNewYearWindow();
     const sprite = document.createElement('canvas');
-    sprite.width = sprite.height = 64;
-    const sctx = sprite.getContext('2d')!;
-    const grad = sctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.45, 'rgba(255,255,255,0.55)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    sctx.fillStyle = grad;
-    sctx.fillRect(0, 0, 64, 64);
-    const goldSprite = document.createElement('canvas');
-    goldSprite.width = goldSprite.height = 64;
-    const gctx = goldSprite.getContext('2d')!;
-    const gg = gctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    gg.addColorStop(0, 'rgba(255,220,150,1)');
-    gg.addColorStop(0.45, 'rgba(212,175,55,0.55)');
-    gg.addColorStop(1, 'rgba(212,175,55,0)');
-    gctx.fillStyle = gg;
-    gctx.fillRect(0, 0, 64, 64);
+    sprite.width = sprite.height = 32;
+    const paint = sprite.getContext('2d');
+    if (!paint) return;
+    const light = paint.createRadialGradient(16, 16, 0, 16, 16, 16);
+    light.addColorStop(0, '#ffffff');
+    light.addColorStop(.24, champagne ? '#ffe7ac' : '#def7ff');
+    light.addColorStop(.5, champagne ? '#ffdca44d' : '#addfff55');
+    light.addColorStop(1, 'transparent');
+    paint.fillStyle = light;
+    paint.fillRect(0, 0, 32, 32);
 
-    // Warm bulb sprites, one per colour, glow baked in.
-    const bulbColors = ['#ffd9a0', '#ffb3c1', '#a7e8d5', '#a8d8ff', '#ffc4a3'];
-    const bulbs = bulbColors.map((c) => {
-      const b = document.createElement('canvas');
-      b.width = b.height = 48;
-      const bctx = b.getContext('2d')!;
-      const g = bctx.createRadialGradient(24, 24, 0, 24, 24, 24);
-      g.addColorStop(0, c);
-      g.addColorStop(0.22, c);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      bctx.globalAlpha = 0.9;
-      bctx.fillStyle = g;
-      bctx.fillRect(0, 0, 48, 48);
-      return b;
+    const motes = Array.from({ length: 92 }, (_, i) => {
+      const z = Math.random();
+      return {
+        x: Math.random(), y: Math.random(), phase: Math.random() * 6.28,
+        radius: 1.25 + z * z * 3.1, speed: 8 + z * z * 28,
+        opacity: .23 + z * .4, glint: i % 13 === 0,
+      };
     });
-
-    let w = 0;
-    let h = 0;
-    let wire: { x: number; y: number }[] = [];
-    let drift: CanvasGradient | null = null;
+    let w = 0, h = 0, count = 0, frame = 0, seconds = 0, last = 0;
+    const draw = (now: number) => {
+      const still = reduce.matches || motion === 'minimal';
+      const elapsed = now - last;
+      if (!still) frame = requestAnimationFrame(draw);
+      if (!still && motion === 'balanced' && last && elapsed < 31) return;
+      const dt = still || !last ? 0 : Math.min(.05, elapsed / 1000);
+      last = now;
+      seconds += dt;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = champagne ? '#fff0cb' : '#d3f6ff';
+      for (let i = 0; i < count; i++) {
+        const m = motes[i]!;
+        m.y += dt * m.speed / h;
+        if (m.y > 1.02) { m.y = -.02; m.x = Math.random(); }
+        const x = m.x * w + Math.sin(seconds * .42 + m.phase) * m.radius * 4;
+        const y = m.y * h;
+        const r = m.radius;
+        const sparkle = Math.max(0, Math.sin(seconds * .88 + m.phase)) ** 12;
+        const edge = Math.max(Math.abs(m.x - .5) * 2, 1 - m.y);
+        ctx.globalAlpha = m.opacity * (.35 + .65 * edge) * (.78 + .22 * sparkle);
+        ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+        if (m.glint && sparkle > .08) {
+          ctx.globalAlpha *= sparkle;
+          ctx.fillRect(x - r, y - .4, 2 * r, .8);
+          ctx.fillRect(x - .4, y - 1.5 * r, .8, 3 * r);
+        }
+      }
+    };
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
-      w = window.innerWidth;
-      h = window.innerHeight;
+      cancelAnimationFrame(frame);
+      w = Math.max(1, window.innerWidth);
+      h = Math.max(1, window.innerHeight);
+      count = Math.min(motes.length, Math.max(20, Math.round(w * h / 16500)));
+      const dpr = Math.min(1.25, window.devicePixelRatio || 1);
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // One gentle sagging wire across the top, points precomputed once.
-      wire = [];
-      for (let x = 0; x <= w; x += 6) {
-        wire.push({ x, y: 4 + Math.sin((x / Math.max(w, 1)) * Math.PI * 3) ** 2 * 12 });
-      }
-      drift = ctx.createLinearGradient(0, h - 46, 0, h);
-      drift.addColorStop(0, 'rgba(255,255,255,0)');
-      drift.addColorStop(1, 'rgba(255,255,255,0.09)');
+      last = 0;
+      draw(performance.now());
     };
     resize();
     window.addEventListener('resize', resize);
-
-    type Flake = { x: number; y: number; r: number; v: number; sway: number; phase: number; a: number; depth: number };
-    const count = Math.max(56, Math.min(newYear ? 64 : 110, Math.round(window.innerWidth / 13)));
-    const flakes: Flake[] = Array.from({ length: count }, () => {
-      const depth = Math.random(); // 0 far .. 1 near
-      return {
-        x: Math.random(),
-        y: Math.random(),
-        r: 1.2 + depth * depth * 7, // near flakes are big soft bokeh, like the phone
-        v: 0.008 + depth * 0.03,
-        sway: 4 + depth * 14,
-        phase: Math.random() * Math.PI * 2,
-        a: 0.14 + depth * 0.5,
-        depth,
-      };
-    });
-
-    let raf = 0;
-    let last = performance.now();
-    let smoothDt = 1 / 60;
-    const draw = (now: number) => {
-      const rawDt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
-      last = now;
-      smoothDt += (rawDt - smoothDt) * 0.12; // no jumps after a dropped frame
-      const dt = reduced ? 0 : smoothDt;
-      ctx.clearRect(0, 0, w, h);
-
-      // Light string: wire + sprite bulbs, slow breathing twinkle.
-      ctx.strokeStyle = 'rgba(255,255,255,0.13)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      wire.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-      ctx.stroke();
-      const step = 64;
-      for (let x = step / 2, i = 0; x < w; x += step, i++) {
-        const y = 4 + Math.sin((x / Math.max(w, 1)) * Math.PI * 3) ** 2 * 12 + 6;
-        ctx.globalAlpha = 0.55 + 0.3 * Math.sin(now / 1400 + i * 1.9);
-        ctx.drawImage(bulbs[i % bulbs.length]!, x - 11, y - 11, 22, 22);
-      }
-      ctx.globalAlpha = 1;
-
-      // Snow / gold sparkles, far layer first so near bokeh sits on top.
-      for (const f of flakes) {
-        f.y += f.v * dt;
-        if (f.y > 1.03) { f.y = -0.03; f.x = Math.random(); }
-        const x = f.x * w + Math.sin(now / 2600 + f.phase) * f.sway;
-        const y = f.y * h;
-        const size = f.r * 4;
-        ctx.globalAlpha = newYear ? f.a * (0.7 + 0.3 * Math.sin(now / 900 + f.phase)) : f.a;
-        ctx.drawImage(newYear ? goldSprite : sprite, x - size / 2, y - size / 2, size, size);
-      }
-      ctx.globalAlpha = 1;
-
-      // Snow drift: one soft gradient band, no hard edge.
-      if (!newYear && drift) {
-        ctx.fillStyle = drift;
-        ctx.fillRect(0, h - 46, w, 46);
-      }
-      if (!reduced && !document.hidden) raf = requestAnimationFrame(draw);
-    };
-    raf = requestAnimationFrame(draw);
-    const onVis = () => {
-      if (!document.hidden && !reduced) {
-        last = performance.now();
-        cancelAnimationFrame(raf);
-        raf = requestAnimationFrame(draw);
-      }
-    };
-    document.addEventListener('visibilitychange', onVis);
-    const fade = requestAnimationFrame(() => setShown(true));
+    reduce.addEventListener('change', resize);
     return () => {
-      cancelAnimationFrame(raf);
-      cancelAnimationFrame(fade);
       window.removeEventListener('resize', resize);
-      document.removeEventListener('visibilitychange', onVis);
-      setShown(false);
+      reduce.removeEventListener('change', resize);
+      cancelAnimationFrame(frame);
     };
-  }, [on, playerOpen]);
-
-  if (!on || playerOpen || !inWinterSeason()) return null;
-  return (
-    <canvas
-      ref={ref}
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-40 transition-opacity duration-1000"
-      style={{ opacity: shown ? 1 : 0 }}
-    />
-  );
+  }, [enabled, motion, paused]);
+  return enabled ? <canvas ref={ref} className="winter-dust" aria-hidden="true" /> : null;
 }

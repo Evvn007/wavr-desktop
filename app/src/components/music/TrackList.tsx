@@ -125,7 +125,7 @@ function Row({ track, variant, position, fallbackArtwork, fallbackArtists, sourc
       data-variant={variant}
       data-current={current || undefined}
       data-unavailable={unavailable}
-      title={unavailable === 'matching' ? 'Looking for this on YouTube Music…' : unavailable === 'missing' ? 'Not found on YouTube Music' : undefined}
+      title={unavailable === 'matching' ? 'Looking for this on YouTube Music…' : unavailable === 'missing' ? 'Not found on YouTube Music' : unavailable === 'retry' ? 'Temporary search error. Click to retry.' : undefined}
       onClick={(event) => {
         // Single click anywhere on the row plays (first click, like
         // the phone); links and the menu keep their own behaviour.
@@ -209,7 +209,7 @@ function Row({ track, variant, position, fallbackArtwork, fallbackArtists, sourc
       <div className={`${cell} ${time[variant]} ${dimmed}`}>
         {/* The ⋯ button (TrackMenu) takes the time's place on hover, as Apple's rows do. */}
         <span className={unavailable ? undefined : 'group-focus-within/row:invisible group-hover/row:invisible group-has-[[data-open]]/row:invisible'}>
-          {unavailable === 'missing' ? 'Not found' : formatDuration(track.durationSec)}
+          {unavailable === 'missing' ? 'Not found' : unavailable === 'retry' ? 'Retry' : formatDuration(track.durationSec)}
         </span>
         {!unavailable && (
           <div className="absolute end-2.5 hidden items-center gap-0.5 group-focus-within/row:flex group-hover/row:flex has-[[data-open]]:flex has-[[aria-pressed=true]]:flex">

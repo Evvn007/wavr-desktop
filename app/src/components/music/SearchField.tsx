@@ -213,6 +213,7 @@ export function SearchField({
         <ul
           id={listId}
           className="absolute top-[calc(100%+3px)] left-0 z-(--z-contextual-menus) max-h-[min(700px,70vh)] w-[min(302px,100%)] overflow-y-auto rounded-[9px] border border-[#00000033] bg-thick-material py-1.5 shadow-[inset_0_0_0_1px_#ffffff33,0_8px_40px_#0000008c] [backdrop-filter:blur(min(calc(var(--wavr-glass-blur)*3.75),72px))_saturate(2.2)]"
+          data-suggestions=""
           role="listbox"
         >
           {options.map((option, i) => {

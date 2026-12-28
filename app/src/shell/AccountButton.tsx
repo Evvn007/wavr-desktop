@@ -1,4 +1,3 @@
-import { ChevronsUpDown } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { SiSpotify } from 'react-icons/si';
 import { Link } from 'react-router';
@@ -90,15 +89,14 @@ export function AccountButton() {
     <>
       <button
         type="button"
-        className="flex w-full min-w-0 items-center gap-2 rounded-nav px-1 py-1.5 text-start type-body-reduced text-primary hover:bg-quinary aria-expanded:bg-quinary"
+        className="grid size-10 max-w-full place-items-center rounded-full hover:bg-quinary aria-expanded:bg-quinary [nav[data-collapsed=true]_&]:mx-auto max-sm:size-11"
+        aria-label={`Spotify account, ${user.name}`}
+        title={user.name}
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
       >
-        <Avatar src={user.avatarUrl} name={user.name} size={24} />
-        <span className="min-w-0 flex-1 truncate">{user.name}</span>
-        <SiSpotify size={14} className="flex-none text-[#1ed760]" aria-hidden="true" />
-        <ChevronsUpDown size={14} strokeWidth={2} className="flex-none text-secondary" />
+        <Avatar src={user.avatarUrl} name={user.name} size={30} />
       </button>
       {anchor && (
         <Menu anchor={anchor} placement="above-start" onClose={close} label="Spotify account">

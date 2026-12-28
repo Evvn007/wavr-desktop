@@ -396,7 +396,7 @@ export default function AppearanceSettingsPage() {
           )}
           <Toggle
             label="Winter theme"
-            detail="Falling snow and festive lights for Christmas and New Year, as on the phone."
+            detail="Northern lights, drifting snow and frosted glass. Hidden in the full-screen player."
             icon={<Palette size={18} />}
             checked={winterOn}
             onChange={setWinterOn}

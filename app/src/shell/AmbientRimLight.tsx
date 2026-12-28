@@ -147,9 +147,14 @@ export function AmbientRimLight({
     setPrevColors(currColors);
     setCurrColors(targetColors);
     setCrossfading(true);
+  }, [targetColors, currColors]);
+
+  // Updating currColors used to cancel the timer before it could retire the old layer.
+  useEffect(() => {
+    if (!crossfading) return;
     const id = window.setTimeout(() => setCrossfading(false), 1000);
     return () => window.clearTimeout(id);
-  }, [targetColors, currColors]);
+  }, [crossfading, currColors]);
 
   if (!enabled) return null;
 

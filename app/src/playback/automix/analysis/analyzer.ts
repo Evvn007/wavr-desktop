@@ -315,14 +315,24 @@ function downsample2(mono: Float32Array, fromSec: number, toSec: number): Float3
   return out;
 }
 
-/** Samples [from, to) of [buffer], downmixed to mono: only that range is copied. */
+/** Samples [from, to) of [buffer], downmixed to mono in a single cache-friendly pass for stereo. */
 function monoRange(buffer: AudioBuffer, from: number, to: number): Float32Array {
   const channels = buffer.numberOfChannels;
   if (channels === 1) return buffer.getChannelData(0).slice(from, to);
-  const out = new Float32Array(Math.max(0, to - from));
+  const len = Math.max(0, to - from);
+  const out = new Float32Array(len);
+  if (channels === 2) {
+    const left = buffer.getChannelData(0);
+    const right = buffer.getChannelData(1);
+    for (let i = 0; i < len; i++) {
+      out[i] = (left[from + i]! + right[from + i]!) * 0.5;
+    }
+    return out;
+  }
+  const inv = 1 / channels;
   for (let ch = 0; ch < channels; ch++) {
     const data = buffer.getChannelData(ch);
-    for (let i = 0; i < out.length; i++) out[i]! += data[from + i]! / channels;
+    for (let i = 0; i < len; i++) out[i]! += data[from + i]! * inv;
   }
   return out;
 }
