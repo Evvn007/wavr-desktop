@@ -722,7 +722,7 @@ export async function formatStatusLogLines(): Promise<string[]> {
   else if (!mirror) lines.push('Spotify mirror: could not read state');
   else
     lines.push(
-      `Spotify mirror: ${mirror.enabled ? 'enabled' : 'disabled'}, status=${mirror.status}, web player ${mirror.landed ? 'landed on the track (counting)' : 'not landed yet'}${mirror.ad ? ', ad playing' : ''}`,
+      `Spotify mirror: ${mirror.enabled ? 'enabled' : 'disabled'}, status=${mirror.status}, web player ${mirror.status === 'counting' ? 'landed on the track (counting)' : mirror.landed ? 'landed on the track (paused)' : 'not landed yet'}${mirror.ad ? ', ad playing' : ''}`,
       `Spotify mirror track: ${mirror.uri ?? 'none'}${mirror.lastError ? `, error: ${mirror.lastError}` : ''}`,
       ...(mirror.landed
         ? []

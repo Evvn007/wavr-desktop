@@ -133,7 +133,7 @@ export const MIRROR_RULES = {
   adEndGraceMs: 600,
   /** A shell that has loaded but never reported a DRM verdict is re-probed, then rebuilt. */
   drmProbeWaitMs: 6_000,
-  shellStaleMs: 120_000,
+  shellStaleMs: 20_000,
   landDeadlineMs: 60_000,
   /** A failed DRM probe may be retried (fresh window) after this long, and always on the next track. */
   drmRetryCooldownMs: 30_000,
@@ -150,9 +150,9 @@ export const MIRROR_RULES = {
   /** Page forced heartbeat is ~10 s; no state for this long = the page (or its bridge) is not reporting. */
   pageStaleMs: 25_000,
   /** Stale this long while wanted playing: rebuild the hidden window instead of trusting last-known state. */
-  pageStaleRebuildMs: 120_000,
+  pageStaleRebuildMs: 35_000,
   /** Main-process watchdog cadence, independent of the renderer tick and page reports. */
-  watchdogMs: 15_000,
+  watchdogMs: 5_000,
   /** Cap for escalating 429 waits (8/16/32/60 s), however long Spotify asks for. */
   rateLimitMaxWaitMs: 60_000,
 } as const;
@@ -795,8 +795,9 @@ function ensureWindow(): BrowserWindow {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      // Throttle non-critical background timers to cut CPU spikes while keeping media alive.
-      backgroundThrottling: true,
+      // A hidden window must not be throttled like a background tab, and
+      // its media must start without a tap; it is muted instead.
+      backgroundThrottling: false,
       autoplayPolicy: 'no-user-gesture-required',
       // Widevine CDM (castlabs Electron fork; main.ts awaits its
       // components.whenReady() before creating windows).
@@ -806,7 +807,7 @@ function ensureWindow(): BrowserWindow {
   // Inaudible first, before any page media can start: the whole
   // webContents is muted, not just the elements the page script caps.
   win.webContents.setAudioMuted(true);
-  win.webContents.setBackgroundThrottling(true);
+  win.webContents.setBackgroundThrottling(false);
   win.webContents.on('media-started-playing', () => win?.webContents.setAudioMuted(true));
   // Nothing in the hidden page opens windows or leaves Spotify.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -996,7 +997,11 @@ async function sendStart(): Promise<void> {
   alignCandidateCount = 0;
   echoUntilMs = now() + MIRROR_RULES.playEchoMs;
   runPageCommand('lowQuality');
-  const positionMs = localPositionNow(now()) ?? localPositionMs;
+  const rawPositionMs = localPositionNow(now()) ?? localPositionMs;
+  const positionMs =
+    page && page.uri === uri && page.durationMs > 5_000
+      ? Math.max(0, Math.min(rawPositionMs, page.durationMs - 3_000))
+      : rawPositionMs;
   startSentAtMs = now();
   startPositionMs = positionMs;
   log(`starting ${uri} at ${Math.round(positionMs)}ms (try ${startsForTrack})`);
@@ -1184,9 +1189,10 @@ function resumeStopped(): void {
   if (lastStoppedResumeAtMs > 0 && at - lastStoppedResumeAtMs < MIRROR_RULES.stoppedGapMs) return;
   lastStoppedResumeAtMs = at;
   echoUntilMs = at + MIRROR_RULES.echoMs;
-  const target = localPositionNow(at) ?? localPositionMs;
+  const rawTarget = localPositionNow(at) ?? localPositionMs;
+  const target = page.durationMs > 5_000 ? Math.max(0, Math.min(rawTarget, page.durationMs - 3_000)) : rawTarget;
   log(`page stopped by itself on ${uri}; resuming at ${Math.round(target)}ms`);
-  seekPage(target);
+  if (page.durationMs <= 0 || page.durationMs - target > 5_000) seekPage(target);
   runPageCommand('resume');
 }
 
@@ -1514,7 +1520,7 @@ function watchdogTick(): void {
   if (!enabled) return;
   if (win && !win.isDestroyed()) {
     win.webContents.setAudioMuted(true);
-    win.webContents.setBackgroundThrottling(true);
+    win.webContents.setBackgroundThrottling(false);
   }
   const at = now();
   if (!wantUri || !wantPlaying) {
@@ -1592,7 +1598,10 @@ function applyPlayState(): void {
       }
     } else if (mayControl(page?.active ?? null)) {
       const target = localPositionNow(now());
-      if (target !== null) seekPage(target);
+      const dur = page && page.uri === wantUri ? page.durationMs : 0;
+      if (target !== null && (dur <= 0 || dur - target > 5_000)) {
+        seekPage(dur > 5_000 ? Math.max(0, Math.min(target, dur - 3_000)) : target);
+      }
       runPageCommand('resume');
     } else {
       // Spotishit onLocal resume: landed but another device is active,

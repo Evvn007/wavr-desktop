@@ -466,6 +466,10 @@ async function evaluate(): Promise<void> {
     scheduleEvaluate(CATCHUP_RULES.recheckMs);
     return;
   }
+  if (!replay && blocker(manual)) {
+    scheduleEvaluate(blockedRetryMs(manual));
+    return;
+  }
   const entry = s.pending.find((e) => !triedThisSession.has(e.id));
   if (!entry) return;
   void startReplay(entry, s.pending.length);
@@ -520,6 +524,10 @@ async function startReplay(entry: CatchupEntry, total: number): Promise<void> {
   }
   const result = await playOnDevice(device, `spotify:track:${entry.track}`, plan[0]!.startMs).catch(() => null);
   if (!replay || replay.entry !== entry) return;
+  if (host.listening()) {
+    stopReplay('you started listening', 0, false);
+    return;
+  }
   if (!result?.ok) {
     log(`catchup start refused (HTTP ${result?.status ?? 0})`);
     stopReplay('start refused', 60_000);
@@ -539,7 +547,7 @@ function replayTick(): void {
     return;
   }
   if (host.listening()) {
-    stopReplay('you started listening', 0);
+    stopReplay('you started listening', 0, false);
     return;
   }
   const page = pageState;
@@ -605,11 +613,11 @@ function completeReplay(): void {
   scheduleEvaluate(CATCHUP_RULES.gapMs);
 }
 
-function stopReplay(reason: string, backoffMs: number): void {
+function stopReplay(reason: string, backoffMs: number, pause = true): void {
   const r = replay;
   if (!r) return;
   log(`catchup stopped (${reason}) after ${Math.round(r.heardMs / 1000)}s of ${Math.round(r.targetMs / 1000)}s`);
-  host?.pausePage();
+  if (pause) host?.pausePage();
   const outcome = afterStop(r.targetMs, r.heardMs, r.landed, r.entry.attempts);
   if (outcome === 'retry') {
     r.entry.replayedMs = r.heardMs;

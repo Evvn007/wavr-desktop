@@ -554,7 +554,9 @@ function LyricsView({
         className={
           full
             ? 'flex min-h-0 flex-1 [mask-image:linear-gradient(180deg,transparent,#000_var(--lyrics-top-fade,0px),#000_50%,transparent)]'
-            : 'flex min-h-0 flex-1'
+            : darkSurface
+              ? 'flex min-h-0 flex-1'
+              : 'flex min-h-0 flex-1 [mask-image:linear-gradient(180deg,transparent_0px,transparent_44px,#000_98px)]'
         }
       />
       {/* A floating glass capsule over the lines, revealed with the provider

@@ -49,15 +49,6 @@ export function SidePanel({ suppressed = false }: { suppressed?: boolean }) {
       }`}
       aria-label={rendered === 'up-next' ? 'Up Next' : 'Lyrics'}
     >
-      <button
-        type="button"
-        className="absolute top-3 left-3 z-10 grid size-7 place-items-center rounded-full glass-pill text-secondary transition-[color,transform] duration-150 ease-out hover:scale-105 hover:text-primary active:scale-95 [app-region:no-drag] [&>*]:pointer-events-none"
-        aria-label="Minimize side panel"
-        title="Minimize side panel"
-        onClick={closeSidePanel}
-      >
-        <ChevronRight size={16} />
-      </button>
       {rendered === 'up-next' ? (
         <UpNext sidePanel />
       ) : (
@@ -65,6 +56,16 @@ export function SidePanel({ suppressed = false }: { suppressed?: boolean }) {
           <LyricsPanel />
         </Suspense>
       )}
+      <button
+        type="button"
+        className="absolute top-3 left-3 z-30 grid size-7 cursor-pointer place-items-center rounded-full border border-white/15 bg-black/55 text-primary shadow-sm [backdrop-filter:blur(12px)] transition-[color,background-color,transform] duration-150 ease-out hover:scale-105 hover:bg-black/75 active:scale-95 [app-region:no-drag] [&>*]:pointer-events-none"
+        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        aria-label="Minimize side panel"
+        title="Minimize side panel"
+        onClick={closeSidePanel}
+      >
+        <ChevronRight size={16} />
+      </button>
     </aside>
   );
 }

@@ -1,4 +1,4 @@
-﻿import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { resumeSession } from '@/party/listenTogether';
 import { startPartySync } from '@/party/partySync';
 import { startConnect } from '@/connect/session';
@@ -77,6 +77,7 @@ export function AppShell() {
   const bannerDismissed = useUi((s) => s.installBannerDismissed);
   const dismissBanner = useUi((s) => s.dismissInstallBanner);
   const fullScreen = useUi((s) => s.fullScreen);
+  const sidePanelOpen = useUi((s) => s.sidePanel !== null && !s.fullScreen);
   const [fullScreenMounted, setFullScreenMounted] = useState(fullScreen);
   if (fullScreen && !fullScreenMounted) setFullScreenMounted(true);
   useEffect(() => { if (!fullScreen) setFullScreenMounted(false); }, [fullScreen]);
@@ -151,7 +152,9 @@ export function AppShell() {
       {config.desktop && (
         <>
           <div
-            className="fixed top-0 right-44 left-(--web-navigation-width) z-(--z-web-chrome) h-2.5 cursor-grab active:cursor-grabbing max-sm:hidden"
+            className={`fixed top-0 left-(--web-navigation-width) z-(--z-web-chrome) h-2.5 cursor-grab active:cursor-grabbing max-sm:hidden ${
+              sidePanelOpen ? 'right-(--side-panel-width)' : 'right-44'
+            }`}
             data-drag-region
             style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
           />
@@ -161,7 +164,11 @@ export function AppShell() {
             style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
           />
           <div
-            className="fixed top-0 right-44 z-(--z-web-chrome) h-14 w-[max(0px,calc((100vw-var(--web-navigation-width)-11rem)/2-300px))] cursor-grab active:cursor-grabbing max-sm:hidden"
+            className={`fixed top-0 z-(--z-web-chrome) h-14 cursor-grab active:cursor-grabbing max-sm:hidden ${
+              sidePanelOpen
+                ? 'right-(--side-panel-width) w-[max(0px,calc((100vw-var(--web-navigation-width)-11rem)/2-300px-(var(--side-panel-width)-11rem)))]'
+                : 'right-44 w-[max(0px,calc((100vw-var(--web-navigation-width)-11rem)/2-300px))]'
+            }`}
             data-drag-region
             style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
           />

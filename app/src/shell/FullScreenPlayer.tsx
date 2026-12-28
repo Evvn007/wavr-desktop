@@ -1061,6 +1061,7 @@ export function FullScreenPlayer() {
       >
         <section
           ref={playerColRef}
+          data-celestial-keepout={showLyrics && lyricStyle === 'celestial' ? '' : undefined}
           className={
             showLyrics && lyricStyle === 'celestial'
               ? 'group/celestial-cover relative z-1 flex w-[min(360px,78vw)] min-w-0 flex-col opacity-0 transition-opacity duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] hover:opacity-100 focus-within:opacity-100'
@@ -1080,13 +1081,19 @@ export function FullScreenPlayer() {
           )}
           <div
             ref={artSlotRef}
-            className={`${videoLyricsOpen ? 'mx-auto w-[min(100%,calc((100dvh-430px)*1.7778))]' : wideArt ? (column ? 'w-[min(43vw,var(--artw))]' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:hidden' : ''}${theater ? ' hidden' : ''}`}
+            className={`${showLyrics && lyricStyle === 'celestial' ? 'w-full' : videoLyricsOpen ? 'mx-auto w-[min(100%,calc((100dvh-430px)*1.7778))]' : wideArt ? (column ? 'w-[min(43vw,var(--artw))]' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:hidden' : ''}${theater ? ' hidden' : ''}`}
           >
             <div ref={artFlyRef} className="origin-center">
               {/* Shrinks a touch while paused, as Apple's does. Beside a column, a music video plays here at 16:9. */}
               <div
                 className={`relative rounded-[10px] shadow-[0_8px_32px_#00000040] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none ${
-                  videoLyricsOpen ? 'w-full' : wideArt ? (column ? 'w-[min(43vw,var(--artw))]' : 'w-(--artw)') : 'w-(--art)'
+                  showLyrics && lyricStyle === 'celestial'
+                    ? 'w-full'
+                    : videoLyricsOpen
+                      ? 'w-full'
+                      : wideArt
+                        ? (column ? 'w-[min(43vw,var(--artw))]' : 'w-(--artw)')
+                        : 'w-(--art)'
                 }${video || wideArt ? ' aspect-video overflow-hidden bg-black' : ' aspect-square'}${playing ? '' : ' scale-92'}`}
               >
                 {previousArtwork && !video && (
@@ -1243,7 +1250,7 @@ export function FullScreenPlayer() {
             data-fs-column
             className={
               lyricStyle === 'celestial'
-                ? 'pointer-events-none fixed inset-0 z-10'
+                ? 'pointer-events-none fixed inset-0 z-0'
                 : `relative z-10 flex min-h-0 self-stretch [contain:layout_style] ${
                     video ? 'w-full justify-center' : 'md:pl-6'
                   }`
