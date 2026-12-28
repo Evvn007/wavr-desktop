@@ -96,7 +96,7 @@ export function startPublisher(): () => void {
     if (!track) return;
     // The quality is part of the identity: a lossless upgrade of the same
     // track is a different card, and the phone republishes for it too.
-    const key = `${track.videoId}|${track.spotifyId ?? ''}|${track.audioQuality ?? ''}|${JSON.stringify(options)}`;
+    const key = `${track.videoId}|${track.spotifyId ?? ''}|${track.artworkUrl ?? ''}|${track.audioQuality ?? ''}|${JSON.stringify(options)}`;
     if (!forced && sent === key) return;
     forced = false;
     sent = key;
@@ -144,9 +144,11 @@ export function startPublisher(): () => void {
         state.nowPlaying?.videoId !== before.nowPlaying?.videoId ||
           (before.status === 'paused' && state.status === 'playing'),
       );
-    } else if (state.nowPlaying?.stream !== before.nowPlaying?.stream) {
-      // The same track at a new quality (an upgrade or its fallback): the card
-      // has to say so, and only the stream figures changed.
+    } else if (
+      state.nowPlaying?.stream !== before.nowPlaying?.stream ||
+      state.nowPlaying?.artworkUrl !== before.nowPlaying?.artworkUrl
+    ) {
+      // The same track at a new quality or with newly loaded cover art.
       soon();
     }
   });

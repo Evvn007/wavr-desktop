@@ -31,10 +31,18 @@ describe('discord rpc', () => {
     expect(a.buttons?.[0]).toEqual({ label: 'Listen on Spotify', url: 'https://open.spotify.com/track/abc123' });
     expect(a.details_url).toBe('https://open.spotify.com/track/abc123');
   });
-  it('keeps raw artwork URLs out of local RPC assets (gateway resolves mp:)', () => {
-    const a = activityOf(track, options, 100000) as { assets?: unknown; details?: string; state?: string };
-    expect(a.assets).toBeUndefined();
+  it('passes https:// and mp: artwork URLs in local RPC assets and skips invalid ones', () => {
+    const a = activityOf(track, options, 100000) as { assets?: { large_image?: string }; details?: string; state?: string };
+    expect(a.assets).toEqual({ large_image: 'https://i/x.jpg' });
     expect(a.details).toBe('Song'); expect(a.state).toBe('Artist');
+    const mp = activityOf({ ...(track as object), artworkUrl: 'mp:external/abc/https/i/x.jpg' } as never, options, 100000) as { assets?: { large_image?: string } };
+    expect(mp.assets).toEqual({ large_image: 'mp:external/abc/https/i/x.jpg' });
+    const local = activityOf({ ...(track as object), artworkUrl: 'wavr-cover://track/a.flac' } as never, options, 100000) as { assets?: unknown };
+    expect(local.assets).toBeUndefined();
+    const http = activityOf({ ...(track as object), artworkUrl: 'http://i/x.jpg' } as never, options, 100000) as { assets?: unknown };
+    expect(http.assets).toBeUndefined();
+    const tooLong = activityOf({ ...(track as object), artworkUrl: `https://i/${'a'.repeat(300)}.jpg` } as never, options, 100000) as { assets?: unknown };
+    expect(tooLong.assets).toBeUndefined();
   });
   it('pads a one-character title instead of losing the whole card', () => {
     const a = activityOf({ ...(track as object), title: 'X', artist: '' } as never, options, 100000);

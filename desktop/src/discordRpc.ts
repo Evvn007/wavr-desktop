@@ -34,6 +34,20 @@ function cardText(text: string): string | undefined {
   return trimmed.length < 2 ? `${trimmed}​` : trimmed;
 }
 
+/**
+ * Local IPC SET_ACTIVITY accepts portal asset keys, `mp:` paths, or direct
+ * external `https://` URLs (up to 300 chars, matching Discord Social SDK docs
+ * and Android wavr's DiscordRPC.kt). When `assets` is omitted, Discord falls
+ * back to the app icon (`wavr` logo). Local protocols like `wavr-cover://` or
+ * plain `http://` are skipped so Discord never rejects the whole activity.
+ */
+function rpcAssets(artworkUrl: string | null | undefined): { large_image: string } | undefined {
+  const url = artworkUrl?.trim();
+  if (!url || url.length > 300) return undefined;
+  if (url.startsWith('mp:') || url.startsWith('https://')) return { large_image: url };
+  return undefined;
+}
+
 export function activityOf(track: DiscordNowPlaying, options: DiscordPresenceOptions, now = Date.now()) {
   const rate = track.playbackRate > 0 ? track.playbackRate : 1;
   const watchUrl = track.spotifyId
@@ -48,10 +62,8 @@ export function activityOf(track: DiscordNowPlaying, options: DiscordPresenceOpt
   const details = cardText(rate !== 1 ? `${track.title} [${rate.toFixed(2)}x]` : track.title);
   const state = cardText(track.artist);
   // Title + artist only on the card: no large_text third line.
-  // Local RPC assets must be a portal asset key / mp: path; a raw http
-  // artwork URL is not a valid asset and Discord showed a ? icon (the
-  // gateway route resolves artwork to mp: via external-assets instead).
-  const assets = track.artworkUrl?.startsWith('mp:') ? { large_image: track.artworkUrl } : undefined;
+  // Gateway route still converts raw https:// artwork to mp: via external-assets.
+  const assets = rpcAssets(track.artworkUrl);
   return {
     name: (options.activityName.trim() || 'wavr').slice(0, 128),
     type: ({ playing: 0, listening: 2, watching: 3, competing: 5 } as const)[options.activityType] ?? 2,
@@ -187,7 +199,11 @@ class Rpc {
       }
       // An error answer (evt: 'ERROR') means Discord refused this activity;
       // the connection itself is still good for the next track.
-      return reply.evt !== 'ERROR';
+      if (reply.evt === 'ERROR') {
+        console.warn('wavr: Discord RPC rejected activity', reply.data);
+        return false;
+      }
+      return true;
     };
     const result = this.queue.then(run, run);
     this.queue = result.catch(() => undefined);

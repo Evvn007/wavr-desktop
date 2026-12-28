@@ -505,14 +505,21 @@ export class DiscordOAuth {
     try {
       const response = await fetch(`${API}/applications/${DISCORD_APP_ID}/external-assets`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${await this.accessToken()}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${await this.accessToken()}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'DiscordBot (https://github.com/flamex111/wavr, 1.0)',
+        },
         body: JSON.stringify({ urls: [imageUrl] }),
       });
       if (response.ok) {
         const list = (await response.json()) as { external_asset_path?: string }[];
         if (list[0]?.external_asset_path) asset = `mp:${list[0].external_asset_path}`;
+      } else {
+        console.warn(`wavr: Discord external-assets failed (HTTP ${response.status}) for ${imageUrl.slice(0, 80)}`);
       }
-    } catch {
+    } catch (error) {
+      console.warn('wavr: Discord external-assets request failed', error);
       asset = null;
     }
     if (asset) {
