@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" alt="wavr" width="420" />
+<img src="assets/logo.svg" alt="wavr" width="160" />
 
 # wavr for Windows
 
