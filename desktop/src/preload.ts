@@ -235,6 +235,9 @@ contextBridge.exposeInMainWorld('wavrDesktop', {
         rate?: number;
         shuffle?: boolean;
         repeat?: number;
+        queueUris?: string[];
+        queueIndex?: number;
+        contextUri?: string | null;
       } | null,
     ) => ipcRenderer.send('wavr-spotify-mirror:track', track),
     playState: (state: { playing: boolean; positionMs: number }) =>

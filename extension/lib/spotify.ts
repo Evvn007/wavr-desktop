@@ -669,18 +669,52 @@ export function dealerConnectionId(text: string): string | null {
   }
 }
 
+export interface MirrorPlayList {
+  contextUri: string;
+  tracks: string[];
+  index: number;
+}
+
+export interface MirrorPlayOptions {
+  shuffle: boolean;
+  /** 0 off, 1 context/list, 2 single track. */
+  repeat: number;
+}
+
 /** The spclient play command body (ConnectSessionCoordinator.sendSpclientPlayCommand). */
-export function spclientPlayBody(trackUri: string, positionMs: number): string {
+export function spclientPlayBody(
+  trackUri: string,
+  positionMs: number,
+  list?: MirrorPlayList | null,
+  pageOptions?: MirrorPlayOptions | null,
+): string {
+  const hasList = Boolean(list && list.tracks.length > 1 && list.index >= 0 && list.index < list.tracks.length);
   const options: Record<string, unknown> = {
     license: 'on-demand',
-    skip_to: { track_uri: trackUri },
-    player_options_override: {},
+    skip_to: hasList && list
+      ? { page_index: 0, track_index: list.index, track_uri: trackUri }
+      : { track_uri: trackUri },
+    player_options_override: pageOptions
+      ? {
+          shuffling_context: pageOptions.shuffle,
+          repeating_context: pageOptions.repeat === 1,
+          repeating_track: pageOptions.repeat === 2,
+        }
+      : {},
   };
   if (positionMs > 1_500) options.seek_to = Math.round(positionMs);
+  const context =
+    hasList && list
+      ? {
+          uri: list.contextUri,
+          metadata: {},
+          pages: [{ tracks: list.tracks.map((u) => ({ uri: u })) }],
+        }
+      : { uri: trackUri, url: `context://${trackUri}`, metadata: {} };
   return JSON.stringify({
     command: {
       endpoint: 'play',
-      context: { uri: trackUri, url: `context://${trackUri}`, metadata: {} },
+      context,
       play_origin: { feature_identifier: 'spotishit', feature_version: 'connect' },
       options,
     },
@@ -781,7 +815,13 @@ async function dealerConnectionIdFor(token: string): Promise<string | null> {
 }
 
 /** One spclient Connect play command to the page device. Null = refused/unreachable. */
-async function spclientPlay(deviceId: string, trackUri: string, positionMs: number): Promise<PlayOnDeviceResult | null> {
+async function spclientPlay(
+  deviceId: string,
+  trackUri: string,
+  positionMs: number,
+  list?: MirrorPlayList | null,
+  pageOptions?: MirrorPlayOptions | null,
+): Promise<PlayOnDeviceResult | null> {
   try {
     const bearer = await accessToken();
     const [observer, connectionId, clientTok] = await Promise.all([
@@ -805,7 +845,7 @@ async function spclientPlay(deviceId: string, trackUri: string, positionMs: numb
           ...(clientTok && { 'client-token': clientTok }),
           ...(connectionId && { 'X-Spotify-Connection-Id': connectionId }),
         },
-        body: spclientPlayBody(trackUri, positionMs),
+        body: spclientPlayBody(trackUri, positionMs, list, pageOptions),
       },
     );
     if (response.ok) return { ok: true, status: response.status, attempts: 1, deviceSeen: true, via: 'spclient' };
@@ -884,6 +924,8 @@ export async function playOnDevice(
   deviceId: string,
   trackUri: string,
   positionMs: number,
+  list?: MirrorPlayList | null,
+  pageOptions?: MirrorPlayOptions | null,
 ): Promise<PlayOnDeviceResult> {
   // A known Spotify cooldown (a Pathfinder 429 moments ago) applies here
   // too: firing the play command into it only extends the limit and burns
@@ -891,7 +933,7 @@ export async function playOnDevice(
   // Phone parity first: spclient Connect command over the dealer
   // connection. A Web API 429 cooldown does not gate it (different path);
   // only a spclient refusal falls through to the Web API command below.
-  const spclient = await spclientPlay(deviceId, trackUri, positionMs);
+  const spclient = await spclientPlay(deviceId, trackUri, positionMs, list, pageOptions);
   if (spclient) return spclient;
   const cooldownLeft = playerRateLimitUntil - Date.now();
   if (cooldownLeft > 0) {

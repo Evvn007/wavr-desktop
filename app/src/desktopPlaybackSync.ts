@@ -925,6 +925,20 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         : null;
       const rate = getAudio()?.playbackRate ?? 1;
       const repeatMode = s.repeat === 'all' ? 1 : s.repeat === 'one' ? 2 : 0;
+      const buildQueueSlice = (currentUri: string) => {
+        const start = Math.max(0, s.index - 25);
+        const end = Math.min(s.queue.length, s.index + 76);
+        const uris: string[] = [];
+        let queueIndex = -1;
+        for (let i = start; i < end; i++) {
+          const t = s.queue[i]?.track;
+          const u = i === s.index ? currentUri : t ? spotifyMirrorUri({ videoId: t.videoId, spotifyId: t.spotifyId }, t) : null;
+          if (!u) continue;
+          if (i === s.index) queueIndex = uris.length;
+          uris.push(u);
+        }
+        return queueIndex >= 0 && uris.length > 1 ? { queueUris: uris, queueIndex } : {};
+      };
       const uri =
         spotifyMirrorUri(np, s.queue[s.index]?.track) ??
         (resolvedIds.has(np.videoId) ? `spotify:track:${resolvedIds.get(np.videoId)}` : null);
@@ -941,6 +955,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
           rate,
           shuffle: s.shuffle,
           repeat: repeatMode,
+          ...buildQueueSlice(uri),
         });
         return;
       }
@@ -975,9 +990,21 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
           if (cur.nowPlaying?.videoId !== np.videoId) return;
           if (id) {
             stoppedFor = null;
+            const curUri = `spotify:track:${id}`;
             const curNext = cur.queue[cur.index + 1]?.track ?? null;
+            const start = Math.max(0, cur.index - 25);
+            const end = Math.min(cur.queue.length, cur.index + 76);
+            const uris: string[] = [];
+            let queueIndex = -1;
+            for (let i = start; i < end; i++) {
+              const t = cur.queue[i]?.track;
+              const u = i === cur.index ? curUri : t ? spotifyMirrorUri({ videoId: t.videoId, spotifyId: t.spotifyId }, t) : null;
+              if (!u) continue;
+              if (i === cur.index) queueIndex = uris.length;
+              uris.push(u);
+            }
             mirror.track({
-              uri: `spotify:track:${id}`,
+              uri: curUri,
               playing: cur.status === 'playing' || cur.status === 'buffering' || cur.status === 'loading',
               positionMs: positionMs(),
               title: np.title || undefined,
@@ -989,6 +1016,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
               rate: getAudio()?.playbackRate ?? 1,
               shuffle: cur.shuffle,
               repeat: cur.repeat === 'all' ? 1 : cur.repeat === 'one' ? 2 : 0,
+              ...(queueIndex >= 0 && uris.length > 1 ? { queueUris: uris, queueIndex } : {}),
             });
           } else {
             stopOnce(np.videoId);

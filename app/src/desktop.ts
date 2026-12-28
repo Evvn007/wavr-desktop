@@ -298,6 +298,9 @@ interface DesktopApi {
         rate?: number;
         shuffle?: boolean;
         repeat?: number;
+        queueUris?: string[];
+        queueIndex?: number;
+        contextUri?: string | null;
       } | null,
     ): void;
     playState(state: { playing: boolean; positionMs: number }): void;

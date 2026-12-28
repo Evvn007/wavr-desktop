@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, session } from 'electron';
-import { playOnDevice } from '../../extension/lib/spotify';
+import { playOnDevice, type MirrorPlayList, type MirrorPlayOptions } from '../../extension/lib/spotify';
 import { configGet, configSet } from './configStore';
+import { isFilterStylesheet, PageAdFilter } from './pageAdFilter';
 import {
   catchupOnGiveUp,
   catchupOnIdle,
@@ -333,6 +334,36 @@ export interface SpotifyMirrorTrack {
   rate?: number;
   shuffle?: boolean;
   repeat?: number;
+  queueUris?: string[];
+  queueIndex?: number;
+  contextUri?: string | null;
+}
+
+const MIRROR_LIST_BEFORE = 25;
+const MIRROR_LIST_AFTER = 75;
+
+/** Spotishit MirrorList.of: build the surrounding queue slice for spclient play commands. */
+export function buildMirrorList(
+  uri: string,
+  queue: readonly string[] | undefined,
+  index: number | undefined,
+  contextUri?: string | null,
+): MirrorPlayList | null {
+  if (!queue || queue.length < 2) return null;
+  const row =
+    typeof index === 'number' && index >= 0 && queue[index] === uri
+      ? index
+      : queue.indexOf(uri);
+  if (row < 0) return null;
+  const validTrack = (u: string) => /^spotify:track:[A-Za-z0-9]{22}$/.test(u);
+  const before = queue.slice(Math.max(0, row - MIRROR_LIST_BEFORE), row).filter(validTrack);
+  const after = queue.slice(row + 1, Math.min(queue.length, row + 1 + MIRROR_LIST_AFTER)).filter(validTrack);
+  if (!before.length && !after.length) return null;
+  const listCtx =
+    contextUri && (contextUri.startsWith('spotify:playlist:') || contextUri.startsWith('spotify:album:'))
+      ? contextUri
+      : uri;
+  return { contextUri: listCtx, tracks: [...before, uri, ...after], index: before.length };
 }
 
 const TRACK_ID = /^[A-Za-z0-9]{22}$/;
@@ -612,6 +643,13 @@ let shellLoadedAtMs = 0;
 
 let wantUri: string | null = null;
 let wantNextUri: string | null = null;
+let wantQueueUris: string[] | undefined = undefined;
+let wantQueueIndex: number | undefined = undefined;
+let wantContextUri: string | null = null;
+let listsWork = true;
+const pageAdFilter = new PageAdFilter();
+let filterInstalled = false;
+let mirrorWebContentsId: number | null = null;
 let wantDurationMs = 0;
 let wantRate = 1;
 let wantShuffle: boolean | null = null;
@@ -831,7 +869,7 @@ function updateCountingClock(at: number): void {
     page.active !== false &&
     !pageStateStale(lastPageStateAtMs, at);
   if (isActivelyCounting) {
-    if (lastCountTickAtMs > 0) countingMs += Math.min(2_500, Math.max(0, at - lastCountTickAtMs));
+    if (lastCountTickAtMs > 0) countingMs += Math.min(12_000, Math.max(0, at - lastCountTickAtMs));
     lastCountTickAtMs = at;
     if (countingMs >= MIRROR_RULES.countedMs && countedUri !== wantUri) {
       countedUri = wantUri;
@@ -1067,6 +1105,26 @@ function ensureWindow(): BrowserWindow {
   // webContents is muted, not just the elements the page script caps.
   win.webContents.setAudioMuted(true);
   win.webContents.setBackgroundThrottling(false);
+  mirrorWebContentsId = win.webContents.id;
+  pageAdFilter.reset();
+  if (!filterInstalled) {
+    filterInstalled = true;
+    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+      if (mirrorWebContentsId === null || details.webContentsId !== mirrorWebContentsId) {
+        callback({});
+        return;
+      }
+      if (isFilterStylesheet(details.url)) {
+        callback({ redirectURL: 'data:text/css,' });
+        return;
+      }
+      if (pageAdFilter.declines(details.url, now(), leaveOutAds())) {
+        callback({ cancel: true });
+        return;
+      }
+      callback({});
+    });
+  }
   win.webContents.on('media-started-playing', () => win?.webContents.setAudioMuted(true));
   // Nothing in the hidden page opens windows or leaves Spotify.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -1114,6 +1172,7 @@ function ensureWindow(): BrowserWindow {
     // that replaced it (DRM re-probe destroys and recreates).
     if (win !== self) return;
     win = null;
+    mirrorWebContentsId = null;
     pageReady = false;
     pageDeviceId = null;
     shellLoading = false;
@@ -1247,6 +1306,41 @@ async function sendStart(): Promise<void> {
   // ready + device reports (and the queued start) can all ask at once;
   // each duplicate burned one of the track's few starts.
   if (startInFlightFor === uri) return;
+  const rawPositionMs = localPositionNow(now()) ?? localPositionMs;
+  const positionMs =
+    page && page.uri === uri && page.durationMs > 5_000
+      ? Math.max(0, Math.min(rawPositionMs, page.durationMs - 3_000))
+      : rawPositionMs;
+  // Spotishit alreadyThere: if the page is already actively playing this exact
+  // song near wavr's position (e.g. aheadOfLocal), do not send another start.
+  if (
+    startsForTrack === 0 &&
+    !landed &&
+    page !== null &&
+    page.uri === uri &&
+    !page.paused &&
+    !page.buffering &&
+    page.active === true &&
+    pagePositionAt(page, now()) - positionMs < 10_000
+  ) {
+    landed = true;
+    landedAtMs = now();
+    landedUri = uri;
+    endedUri = null;
+    waitingSinceMs = 0;
+    landCheck = clearTimer(landCheck);
+    log(`${uri} already plays on Spotify; skipping redundant start`);
+    refreshStatus();
+    return;
+  }
+  if (countedUri === uri) {
+    log(`${uri} is counted already; not starting on Spotify again`);
+    return;
+  }
+  if (page && mayControl(page.active) && stopsBeforeStart(page.uri, uri, landedUri, page.ad, page.paused)) {
+    log(`page plays ${page.uri}; pausing before starting ${uri}`);
+    pausePage();
+  }
   startInFlightFor = uri;
   startsForTrack++;
   landed = false;
@@ -1256,17 +1350,24 @@ async function sendStart(): Promise<void> {
   alignCandidateCount = 0;
   echoUntilMs = now() + MIRROR_RULES.playEchoMs;
   runPageCommand('lowQuality');
-  const rawPositionMs = localPositionNow(now()) ?? localPositionMs;
-  const positionMs =
-    page && page.uri === uri && page.durationMs > 5_000
-      ? Math.max(0, Math.min(rawPositionMs, page.durationMs - 3_000))
-      : rawPositionMs;
+  const list =
+    listsWork && startsForTrack === 1
+      ? buildMirrorList(uri, wantQueueUris, wantQueueIndex, wantContextUri)
+      : null;
+  const pageOptions: MirrorPlayOptions | null =
+    wantShuffle !== null && wantRepeat !== null
+      ? { shuffle: wantShuffle, repeat: wantRepeat }
+      : null;
   startSentAtMs = now();
   startPositionMs = positionMs;
-  log(`starting ${uri} at ${Math.round(positionMs)}ms (try ${startsForTrack})`);
+  log(`starting ${uri} at ${Math.round(positionMs)}ms (try ${startsForTrack}${list ? `, row ${list.index} of ${list.tracks.length}` : ', alone'})`);
   scheduleLandCheck(MIRROR_RULES.landMs);
   try {
-    const result = await playOnDevice(device, uri, positionMs);
+    const result = await playOnDevice(device, uri, positionMs, list, pageOptions);
+    if (!result.ok && list !== null && result.status !== 429 && result.status !== 401) {
+      // Spotishit fallback: if Spotify rejects a list start, switch to single track.
+      listsWork = false;
+    }
     lastStartStatus = result.status;
     log(
       `start on page device: ${
@@ -1613,6 +1714,9 @@ function onPageState(state: PageState): void {
   lastPageStateAtMs = at;
   staleStateRequestedForMs = 0;
   catchupOnPageState(state);
+  if (pageAdFilter.noteItem(state.ad, at)) {
+    log('an ad held the page for 75s; letting ad-server requests through on this page');
+  }
   const uri = wantUri;
   if (!uri) return;
   // Spotishit idleSince / pageLoadingSince, for maybeRecover.
@@ -1723,9 +1827,12 @@ function onPageMessage(text: string): void {
       });
       break;
     case 'queue':
-      if (typeof message.ad === 'boolean' && message.ad !== queueHasAd) {
-        queueHasAd = message.ad;
-        log(`page queue ${message.ad ? 'contains an ad' : 'clear of ads'}`);
+      if (typeof message.ad === 'boolean') {
+        pageAdFilter.noteQueue(message.ad, now());
+        if (message.ad !== queueHasAd) {
+          queueHasAd = message.ad;
+          log(`page queue ${message.ad ? 'contains an ad' : 'clear of ads'}`);
+        }
       }
       break;
     case 'licenceRefused': {
@@ -1991,6 +2098,9 @@ export async function mirrorTrack(track: SpotifyMirrorTrack): Promise<SpotifyMir
   }
   if (typeof track.shuffle === 'boolean') wantShuffle = track.shuffle;
   if (typeof track.repeat === 'number' && Number.isFinite(track.repeat)) wantRepeat = track.repeat;
+  if (Array.isArray(track.queueUris)) wantQueueUris = track.queueUris;
+  if (typeof track.queueIndex === 'number' && Number.isFinite(track.queueIndex)) wantQueueIndex = track.queueIndex;
+  if (track.contextUri !== undefined) wantContextUri = track.contextUri ?? null;
 
   const isRestart = uri === wantUri && track.playing && restarted(prevPosMs, prevEndMs, localPositionMs, playedMs);
 
@@ -2122,6 +2232,9 @@ export function stopMirror(): SpotifyMirrorSnapshot {
   waitingSinceMs = 0;
   wantUri = null;
   wantNextUri = null;
+  wantQueueUris = undefined;
+  wantQueueIndex = undefined;
+  wantContextUri = null;
   wantDurationMs = 0;
   wantPlaying = false;
   landed = false;
@@ -2247,6 +2360,11 @@ export function serveSpotifyPlayMirror(fromPage: FromPage): void {
       rate: typeof t.rate === 'number' && Number.isFinite(t.rate) ? t.rate : undefined,
       shuffle: typeof t.shuffle === 'boolean' ? t.shuffle : undefined,
       repeat: typeof t.repeat === 'number' && Number.isFinite(t.repeat) ? t.repeat : undefined,
+      queueUris: Array.isArray(t.queueUris)
+        ? t.queueUris.filter((u): u is string => typeof u === 'string').slice(0, 120)
+        : undefined,
+      queueIndex: typeof t.queueIndex === 'number' && Number.isFinite(t.queueIndex) ? t.queueIndex : undefined,
+      contextUri: typeof t.contextUri === 'string' ? t.contextUri : null,
     });
   });
   ipcMain.on('wavr-spotify-mirror:play-state', (event, state: unknown) => {
