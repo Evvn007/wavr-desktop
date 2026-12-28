@@ -99,91 +99,6 @@ function normalStarPoint(lineIndex: number, wordIndex: number, totalWords: numbe
   return { x, y };
 }
 
-interface CelestialKeepout {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-  hasWings: boolean;
-}
-
-function readCelestialKeepout(): CelestialKeepout {
-  const w = Math.max(1, window.innerWidth);
-  const h = Math.max(1, window.innerHeight);
-  const el = document.querySelector<HTMLElement>('[data-celestial-keepout]');
-  const padX = Math.min(48, w * 0.036);
-  const padY = Math.min(34, h * 0.042);
-  let left = 0.33;
-  let right = 0.67;
-  let top = 0.1;
-  let bottom = 0.88;
-  if (el) {
-    const r = el.getBoundingClientRect();
-    if (r.width > 40 && r.height > 40) {
-      left = Math.max(0.05, (r.left - padX) / w);
-      right = Math.min(0.95, (r.right + padX) / w);
-      top = Math.max(0.08, (r.top - padY) / h);
-      bottom = Math.min(0.94, (r.bottom + padY) / h);
-    }
-  }
-  return { left, right, top, bottom, hasWings: left >= 0.19 && 1 - right >= 0.19 };
-}
-
-/** Map a normalized constellation point [0.14..0.86] x [0.20..0.80] into an open left or right sky wing. */
-function mapPointToWing(
-  pt: { x: number; y: number },
-  wing: 'left' | 'right',
-  keepout: CelestialKeepout,
-): { x: number; y: number } {
-  if (!keepout.hasWings) {
-    return { x: pt.x, y: Math.max(0.14, Math.min(0.82, pt.y)) };
-  }
-  const u = Math.max(0, Math.min(1, (pt.x - 0.14) / 0.72));
-  const v = Math.max(0, Math.min(1, (pt.y - 0.2) / 0.6));
-  const minX = wing === 'left' ? 0.07 : Math.min(0.88, keepout.right + 0.025);
-  const maxX = wing === 'left' ? Math.max(0.12, keepout.left - 0.025) : 0.93;
-  return {
-    x: minX + u * (maxX - minX),
-    y: 0.18 + v * 0.6,
-  };
-}
-
-/** True when a straight line segment passes through the center album-cover/controls keep-out box. */
-function segmentCrossesKeepout(
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  k: CelestialKeepout,
-): boolean {
-  const dx = bx - ax;
-  const dy = by - ay;
-  let t0 = 0;
-  let t1 = 1;
-  const checks: [number, number][] = [
-    [-dx, ax - k.left],
-    [dx, k.right - ax],
-    [-dy, ay - k.top],
-    [dy, k.bottom - ay],
-  ];
-  for (let i = 0; i < checks.length; i++) {
-    const [p, q] = checks[i]!;
-    if (Math.abs(p) < 1e-6) {
-      if (q < 0) return false;
-    } else {
-      const r = q / p;
-      if (p < 0) {
-        if (r > t1) return false;
-        if (r > t0) t0 = r;
-      } else {
-        if (r < t0) return false;
-        if (r < t1) t1 = r;
-      }
-    }
-  }
-  return t0 <= t1;
-}
-
 /**
  * Reference-matched Celestial Star-Chart engine (60fps HiDPI Canvas, zero shadowBlur):
  * - Runs normal organic star-chart flow by default
@@ -217,7 +132,6 @@ function CelestialStage({
     lastId: string;
     mode: 'normal' | 'shape';
     pattern: number;
-    wing: 'left' | 'right';
     modeStepsLeft: number;
     shapeStep: number;
     tipX: number;
@@ -229,11 +143,10 @@ function CelestialStage({
     lastId: '',
     mode: 'normal',
     pattern: 0,
-    wing: 'right',
     modeStepsLeft: 8,
     shapeStep: 0,
-    tipX: 0.8,
-    tipY: 0.45,
+    tipX: 0.5,
+    tipY: 0.5,
     nodes: [],
     dust: Array.from({ length: 42 }, (_, i) => {
       const sx = Math.sin((i + 1) * 127.1) * 43758.5453;
@@ -265,7 +178,6 @@ function CelestialStage({
       st.lastId = '';
       st.mode = 'normal';
       st.pattern = 0;
-      st.wing = 'right';
       st.shapeStep = 0;
       st.modeStepsLeft = 8 + Math.floor(Math.random() * 6);
     }
@@ -273,28 +185,22 @@ function CelestialStage({
     if (st.lastId === currentId) return;
     st.lastId = currentId;
 
-    const keepout = readCelestialKeepout();
     let pt: { x: number; y: number };
     const currentShapeId = st.mode === 'shape' ? st.pattern + 1 : 0;
 
     if (st.mode === 'shape') {
       const patternId = CELESTIAL_PATTERNS[st.pattern % CELESTIAL_PATTERNS.length]!;
       const sp = getPatternDot(patternId, st.shapeStep, now / 1000);
-      pt = mapPointToWing(sp, st.wing, keepout);
+      pt = { x: sp.x, y: sp.y };
       st.shapeStep += 1;
       if (st.shapeStep >= sp.pointsInShape) {
-        // Done tracing this random shape — smoothly go back to normal flow on the opposite sky wing
+        // Done tracing this random shape — smoothly go back to normal flow
         st.mode = 'normal';
         st.shapeStep = 0;
-        st.wing = st.wing === 'left' ? 'right' : 'left';
         st.modeStepsLeft = 9 + Math.floor(Math.random() * 7);
       }
     } else {
-      // Keep each line flowing cleanly on one open sky wing so lines never slice across the cover.
-      const lineWing: 'left' | 'right' = lineIndex % 2 === 0 ? 'right' : 'left';
-      const rawPt = normalStarPoint(lineIndex, focusIdx, safeTokens.length);
-      pt = mapPointToWing(rawPt, lineWing, keepout);
-      st.wing = lineWing;
+      pt = normalStarPoint(lineIndex, focusIdx, safeTokens.length);
       st.modeStepsLeft -= 1;
       if (st.modeStepsLeft <= 0) {
         // Pick a random different shape for the next stretch
@@ -302,28 +208,22 @@ function CelestialStage({
         st.pattern = nextIdx;
         st.mode = 'shape';
         st.shapeStep = 0;
-        st.wing = st.wing === 'left' ? 'right' : 'left';
       }
     }
 
     const prev = st.nodes[st.nodes.length - 1] ?? null;
 
-    // Restart smoothly on the new wing instead of dragging the beam straight across the album cover.
-    const crossesCover =
-      prev !== null && keepout.hasWings && segmentCrossesKeepout(st.tipX, st.tipY, pt.x, pt.y, keepout);
-    const fromX = prev && !crossesCover ? st.tipX : pt.x;
-    const fromY = prev && !crossesCover ? st.tipY : pt.y;
+    // Keep the continuous line unbroken even when transitioning normal <-> shape
+    const fromX = prev ? st.tipX : pt.x;
+    const fromY = prev ? st.tipY : pt.y;
     const dist = Math.hypot(pt.x - fromX, pt.y - fromY);
-    const durationMs = crossesCover ? 260 : Math.max(360, Math.min(680, dist * 1350));
+    const durationMs = Math.max(360, Math.min(680, dist * 1350));
 
     // Pre-compute nearby cross-link targets ONCE on word arrival (O(1) lookup at 60fps!)
     const links: string[] = [];
     for (let i = Math.max(0, st.nodes.length - 7); i < st.nodes.length - 1; i++) {
       const other = st.nodes[i]!;
-      if (
-        Math.hypot(pt.x - other.x, pt.y - other.y) < 0.27 &&
-        !(keepout.hasWings && segmentCrossesKeepout(pt.x, pt.y, other.x, other.y, keepout))
-      ) {
+      if (Math.hypot(pt.x - other.x, pt.y - other.y) < 0.27) {
         links.push(other.id);
         if (links.length >= 3) break;
       }
@@ -453,7 +353,6 @@ function CelestialStage({
       }
 
       // 2. Batched unbroken sequential line + pre-computed cross-links with smooth exit fade
-      const keepout = readCelestialKeepout();
       const exitAlphaOf = (n: TrailNode) => {
         if (n.exitingAt === null) return 1;
         const t = Math.min(1, Math.max(0, (now - n.exitingAt) / EXIT_FADE_MS));
@@ -464,7 +363,6 @@ function CelestialStage({
       for (let i = 0; i < headIdx - 1; i++) {
         const a = nodes[i]!;
         const b = nodes[i + 1]!;
-        if (keepout.hasWings && segmentCrossesKeepout(a.x, a.y, b.x, b.y, keepout)) continue;
         const ex = Math.min(exitAlphaOf(a), exitAlphaOf(b));
         if (ex <= 0.01) continue;
         ctx.strokeStyle = `rgba(255,255,255,${(0.42 * ex).toFixed(3)})`;
@@ -481,16 +379,13 @@ function CelestialStage({
         if (!node.links.length) continue;
         const exB = exitAlphaOf(node);
         if (exB <= 0.01) continue;
-        const bNormX = i === headIdx ? curX : node.x;
-        const bNormY = i === headIdx ? curY : node.y;
-        const bx = bNormX * w;
-        const by = bNormY * h - (1 - exB) * 14;
+        const bx = i === headIdx ? curX * w : node.x * w;
+        const by = (i === headIdx ? curY * h : node.y * h) - (1 - exB) * 14;
         for (let k = 0; k < node.links.length; k++) {
           const lid = node.links[k]!;
           for (let m = 0; m < i; m++) {
             const other = nodes[m]!;
             if (other.id === lid) {
-              if (keepout.hasWings && segmentCrossesKeepout(other.x, other.y, bNormX, bNormY, keepout)) break;
               const exA = exitAlphaOf(other);
               const ex = Math.min(exA, exB);
               if (ex <= 0.01) break;
@@ -509,31 +404,28 @@ function CelestialStage({
       // Active glowing layered beam to gliding reticle (zero shadowBlur lag!)
       if (headIdx > 0) {
         const prev = nodes[headIdx - 1]!;
-        const beamCrosses = keepout.hasWings && segmentCrossesKeepout(prev.x, prev.y, curX, curY, keepout);
-        if (!beamCrosses) {
-          const px = prev.x * w;
-          const py = prev.y * h;
-          ctx.strokeStyle = `rgba(${pRgb}, 0.16)`;
-          ctx.lineWidth = 7.5;
-          ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(tipPxX, tipPxY);
-          ctx.stroke();
+        const px = prev.x * w;
+        const py = prev.y * h;
+        ctx.strokeStyle = `rgba(${pRgb}, 0.16)`;
+        ctx.lineWidth = 7.5;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(tipPxX, tipPxY);
+        ctx.stroke();
 
-          ctx.strokeStyle = `rgba(${pRgb}, 0.38)`;
-          ctx.lineWidth = 3.2;
-          ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(tipPxX, tipPxY);
-          ctx.stroke();
+        ctx.strokeStyle = `rgba(${pRgb}, 0.38)`;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(tipPxX, tipPxY);
+        ctx.stroke();
 
-          ctx.strokeStyle = 'rgba(255,255,255,0.94)';
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(tipPxX, tipPxY);
-          ctx.stroke();
-        }
+        ctx.strokeStyle = 'rgba(255,255,255,0.94)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(tipPxX, tipPxY);
+        ctx.stroke();
       }
 
       // 3. Tiny crisp white star dots with subtle halo on recent nodes
@@ -559,8 +451,11 @@ function CelestialStage({
         drawSparkle(ctx, nx, ny, 3.8 * dotScale, alpha);
 
         ctx.font = labelFont;
-        ctx.fillStyle = `rgba(0,0,0,${(alpha * 0.45).toFixed(3)})`;
-        ctx.fillText(node.text, nx, ny + 9.5);
+        ctx.fillStyle = `rgba(0,0,0,${(alpha * 0.72).toFixed(3)})`;
+        ctx.fillText(node.text, nx - 1, ny + 8.5);
+        ctx.fillText(node.text, nx + 1, ny + 8.5);
+        ctx.fillText(node.text, nx, ny + 7.5);
+        ctx.fillText(node.text, nx, ny + 10);
         ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
         ctx.fillText(node.text, nx, ny + 8.5);
       }
@@ -656,18 +551,9 @@ function CelestialStage({
 
       // 5. Active word with cached pixel-perfect letter-only glow (0ms blur per frame!)
       const wordT = easeOutCubic((now - head.bornAt) / 380);
-      const wingPx = keepout.hasWings
-        ? (curX < 0.5 ? keepout.left * w : (1 - keepout.right) * w)
-        : w;
-      const maxWingFont = keepout.hasWings ? Math.max(26, Math.min(48, wingPx * 0.145)) : 54;
-      const fontSize = Math.round(Math.max(26, Math.min(maxWingFont, w * 0.036)));
-      const textY = Math.min(h - fontSize - 38, tipPxY + reticleR + 12 + (1 - wordT) * 7);
-      const wordPad = Math.min(110, Math.max(76, wingPx * 0.28));
-      const clampedX = keepout.hasWings
-        ? curX < 0.5
-          ? Math.max(wordPad, Math.min(keepout.left * w - 56, tipPxX))
-          : Math.max(keepout.right * w + 56, Math.min(w - wordPad, tipPxX))
-        : Math.max(100, Math.min(w - 100, tipPxX));
+      const fontSize = Math.round(Math.max(32, Math.min(54, w * 0.04)));
+      const textY = tipPxY + reticleR + 12 + (1 - wordT) * 7;
+      const clampedX = Math.max(100, Math.min(w - 100, tipPxX));
       const cacheKey = `${head.id}|${fontSize}|${pal.primaryHex}`;
       let wc = wordCacheRef.current;
       if (!wc || wc.key !== cacheKey) {
@@ -687,6 +573,13 @@ function CelestialStage({
           const ch = Math.min(off.height, Math.max(1, fontSize + pad * 2));
           octx.textAlign = 'center';
           octx.textBaseline = 'top';
+          // Subtle dark backing pass keeps white/pastel active words crisp even over bright white covers.
+          octx.globalAlpha = 0.42;
+          octx.fillStyle = '#000000';
+          octx.fillText(head.text, cw / 2 - 2, pad + 2);
+          octx.fillText(head.text, cw / 2 + 2, pad + 2);
+          octx.fillText(head.text, cw / 2, pad + 3);
+          octx.fillText(head.text, cw / 2, pad - 1);
           // Fast zero-shadowBlur layered letter glow (eliminates pause->resume 18ms stalls!)
           octx.globalAlpha = 0.18;
           octx.fillStyle = pal.primaryHex;

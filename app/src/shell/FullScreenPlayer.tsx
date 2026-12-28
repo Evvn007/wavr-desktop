@@ -1061,7 +1061,6 @@ export function FullScreenPlayer() {
       >
         <section
           ref={playerColRef}
-          data-celestial-keepout={showLyrics && lyricStyle === 'celestial' ? '' : undefined}
           className={
             showLyrics && lyricStyle === 'celestial'
               ? 'group/celestial-cover relative z-1 flex w-[min(360px,78vw)] min-w-0 flex-col opacity-0 transition-opacity duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] hover:opacity-100 focus-within:opacity-100'
@@ -1076,7 +1075,7 @@ export function FullScreenPlayer() {
           {showLyrics && lyricStyle === 'celestial' && (
             <div
               aria-hidden="true"
-              className="pointer-events-none fixed inset-0 z-[-1] bg-black/42 opacity-0 transition-opacity duration-350 group-hover/celestial-cover:opacity-100"
+              className="pointer-events-none fixed inset-0 z-[-1] bg-black/48 opacity-0 transition-opacity duration-350 group-hover/celestial-cover:opacity-100"
             />
           )}
           <div
@@ -1116,9 +1115,11 @@ export function FullScreenPlayer() {
                       <img
                         key={`glow-${nowPlaying.artworkUrl}`}
                         style={artTransition ? { transitionDuration: `${ART_TRANSITION_MS}ms` } : undefined}
-                        className={`${artworkLayer} -z-1 translate-y-2 scale-96 blur-[20px] saturate-200 data-loaded:opacity-40${
-                          artTransition ? '' : ' transition-none'
-                        }`}
+                        className={`${artworkLayer} -z-1 translate-y-2 scale-96 blur-[20px] ${
+                          showLyrics && lyricStyle === 'celestial'
+                            ? 'saturate-125 data-loaded:opacity-12'
+                            : 'saturate-200 data-loaded:opacity-40'
+                        }${artTransition ? '' : ' transition-none'}`}
                         src={sizedArtwork(nowPlaying.artworkUrl, 60)}
                         alt=""
                         referrerPolicy="no-referrer"
@@ -1183,6 +1184,12 @@ export function FullScreenPlayer() {
                   />
                 )}
                 {video && !theater && !(showLyrics && lyricStyle === 'celestial') && <VideoSurface className="absolute inset-0" />}
+                {showLyrics && lyricStyle === 'celestial' && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-[inherit] bg-black/38"
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -1250,7 +1257,7 @@ export function FullScreenPlayer() {
             data-fs-column
             className={
               lyricStyle === 'celestial'
-                ? 'pointer-events-none fixed inset-0 z-0'
+                ? 'pointer-events-none fixed inset-0 z-10'
                 : `relative z-10 flex min-h-0 self-stretch [contain:layout_style] ${
                     video ? 'w-full justify-center' : 'md:pl-6'
                   }`

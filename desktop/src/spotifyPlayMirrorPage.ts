@@ -62,6 +62,15 @@ const PAGE_SCRIPT = String.raw`
   }
   function log(s) { post({ t: "log", m: String(s).slice(0, 300) }); }
 
+  // Spotishit page.js: the hidden window must report itself visible so
+  // Spotify's own Web Player timers and Connect replies are never slowed
+  // down like a background tab.
+  try {
+    Object.defineProperty(Document.prototype, "hidden", { configurable: true, get: function () { return false; } });
+    Object.defineProperty(Document.prototype, "visibilityState", { configurable: true, get: function () { return "visible"; } });
+    document.addEventListener("visibilitychange", function (e) { e.stopImmediatePropagation(); }, true);
+  } catch (e) {}
+
   // Widevine probe, first thing: Spotify only plays protected content,
   // and stock Electron has no Widevine CDM, so without this the host
   // retries starts forever against a page that can never play. Report
