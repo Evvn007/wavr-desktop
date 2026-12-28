@@ -61,15 +61,45 @@ const PAGE_SCRIPT = String.raw`
     try { console.info("__WAVR_PLAY_COUNT__" + text); } catch (e) {}
   }
   function log(s) { post({ t: "log", m: String(s).slice(0, 300) }); }
+  var musicRate = 1;
 
-  // Spotishit page.js: the hidden window must report itself visible so
-  // Spotify's own Web Player timers and Connect replies are never slowed
-  // down like a background tab.
+  // Spotishit page.js: never paint/animate the hidden Web Player UI and
+  // throttle animation frames to 2 Hz so Chromium stops burning CPU/GPU.
   try {
-    Object.defineProperty(Document.prototype, "hidden", { configurable: true, get: function () { return false; } });
-    Object.defineProperty(Document.prototype, "visibilityState", { configurable: true, get: function () { return "visible"; } });
-    document.addEventListener("visibilitychange", function (e) { e.stopImmediatePropagation(); }, true);
+    var unrendered = document.createElement("style");
+    unrendered.textContent = "html,body{display:none!important}" +
+      "*,*::before,*::after{animation:none!important;transition:none!important}";
+    (document.head || document.documentElement).appendChild(unrendered);
+    window.requestAnimationFrame = function (callback) {
+      return window.setTimeout(function () { callback(performance.now()); }, 500);
+    };
+    window.cancelAnimationFrame = function (id) { window.clearTimeout(id); };
   } catch (e) {}
+
+  // Spotishit page.js: decline video codecs so hidden Canvas/video loops
+  // are neither downloaded nor decoded in the background.
+  try {
+    var VIDEO_CODEC = /\b(avc[13]|hev1|hvc1|vp0?[89]|av01|dvh[1e])/i;
+    var declined = false;
+    var isVideo = function (type) { return VIDEO_CODEC.test(String(type)); };
+    var decline = function () { if (!declined) { declined = true; log("video streams declined"); } };
+    if (window.MediaSource) {
+      var supported = MediaSource.isTypeSupported;
+      MediaSource.isTypeSupported = function (type) {
+        if (isVideo(type)) { decline(); return false; }
+        return supported.call(MediaSource, type);
+      };
+      var addSourceBuffer = MediaSource.prototype.addSourceBuffer;
+      MediaSource.prototype.addSourceBuffer = function (type) {
+        if (isVideo(type)) { decline(); throw new DOMException("Video is not played on this page", "NotSupportedError"); }
+        return addSourceBuffer.apply(this, arguments);
+      };
+    }
+    var canPlayType = HTMLMediaElement.prototype.canPlayType;
+    HTMLMediaElement.prototype.canPlayType = function (type) {
+      return isVideo(type) ? "" : canPlayType.apply(this, arguments);
+    };
+  } catch (e) { log("video guard not installed: " + e); }
 
   // Widevine probe, first thing: Spotify only plays protected content,
   // and stock Electron has no Widevine CDM, so without this the host
@@ -176,6 +206,21 @@ const PAGE_SCRIPT = String.raw`
         if (shortAds && adNow && el && el.playbackRate !== AD_RATE) { el.__wRate = true; el.playbackRate = AD_RATE; }
       } catch (e) {}
     };
+    var applyRate = function (el) {
+      try {
+        if (!el) return;
+        if (shortAds && adNow) { fastIfAd(el); return; }
+        if (musicRate !== 1) {
+          el.__wRate = true;
+          if (el.defaultPlaybackRate !== musicRate) el.defaultPlaybackRate = musicRate;
+          if (el.playbackRate !== musicRate) el.playbackRate = musicRate;
+        } else if (el.__wRate) {
+          el.__wRate = false;
+          el.defaultPlaybackRate = 1;
+          el.playbackRate = 1;
+        }
+      } catch (e) {}
+    };
     Object.defineProperty(proto, "volume", {
       configurable: true,
       get: function () { return typeof this.__wAsked === "number" ? this.__wAsked : volume.get.call(this); },
@@ -189,10 +234,10 @@ const PAGE_SCRIPT = String.raw`
     proto.play = function () {
       quiet(this);
       if (seenMedia.indexOf(this) < 0) { seenMedia.push(this); if (seenMedia.length > 8) seenMedia.shift(); }
-      fastIfAd(this);
+      applyRate(this);
       return play.apply(this, arguments);
     };
-    document.addEventListener("playing", function (e) { if (e.target instanceof HTMLMediaElement) { quiet(e.target); fastIfAd(e.target); } }, true);
+    document.addEventListener("playing", function (e) { if (e.target instanceof HTMLMediaElement) { quiet(e.target); applyRate(e.target); } }, true);
     document.addEventListener("volumechange", function (e) { if (e.target instanceof HTMLMediaElement) quiet(e.target); }, true);
     document.addEventListener("timeupdate", function (e) { if (adNow && e.target instanceof HTMLMediaElement) fastIfAd(e.target); }, true);
     // Periodic re-assert (host heartbeat interval): a new element or an
@@ -201,12 +246,7 @@ const PAGE_SCRIPT = String.raw`
       seenMedia.concat(Array.prototype.slice.call(document.querySelectorAll("audio,video"))).forEach(quiet);
     };
     window.__wavrRefreshRates = function () {
-      seenMedia.concat(Array.prototype.slice.call(document.querySelectorAll("audio,video"))).forEach(function (el) {
-        try {
-          if (shortAds && adNow) fastIfAd(el);
-          else if (el.__wRate) { el.__wRate = false; el.playbackRate = 1; }
-        } catch (e) {}
-      });
+      seenMedia.concat(Array.prototype.slice.call(document.querySelectorAll("audio,video"))).forEach(applyRate);
     };
   } catch (e) { log("media guard not installed: " + e); }
 
@@ -313,6 +353,19 @@ const PAGE_SCRIPT = String.raw`
       }).catch(function () { return response; });
     });
   };
+  var queueAd = null;
+  var watchQueue = function (result) {
+    result.then(function (response) {
+      if (!response || !response.ok) return;
+      return response.clone().text().then(function (text) {
+        if (typeof text !== "string" || text.indexOf('"state_machine"') < 0) return;
+        var ad = AD_HINT.test(text);
+        if (ad === queueAd) return;
+        queueAd = ad;
+        post({ t: "queue", ad: ad });
+      });
+    }).catch(function () {});
+  };
   // Disable Web Player service worker so it doesn't cache ~260 unnecessary files.
   try {
     if (navigator.serviceWorker) {
@@ -341,7 +394,14 @@ const PAGE_SCRIPT = String.raw`
         }
       } catch (e) {}
       var result = ownFetch.call(this, input, init);
-      if (/\/track-playback\//.test(String(url))) result = replyWithoutAds(result);
+      var urlStr = String(url);
+      if (/\/track-playback\//.test(urlStr)) result = replyWithoutAds(result);
+      if (/\/track-playback\/v1\/devices\/[^/?]+\/state/.test(urlStr)) watchQueue(result);
+      if (/\/widevine-license\/[^?]*\/license(?:\?|$)/.test(urlStr)) {
+        result.then(function (r) {
+          if (r && r.status === 403) post({ t: "licenceRefused", url: urlStr.slice(0, 200) });
+        }).catch(function () {});
+      }
       if (registration) {
         var id = registering;
         result.then(function (r) { if (r && r.ok) reportDevice(id); }).catch(function () {});
@@ -486,9 +546,10 @@ const PAGE_SCRIPT = String.raw`
       paused: !!s.isPaused, buffering: !!s.isBuffering,
       positionMs: Number(s.positionAsOfTimestamp) || 0,
       timestamp: Number(s.timestamp) || Date.now(),
-      durationMs: Number(s.duration) || 0, active: localActive
+      durationMs: Number(s.duration) || 0, active: localActive,
+      shuffle: !!s.shuffle, repeat: Number(s.repeat) || 0
     };
-    var json = JSON.stringify([state.uri, state.ad, state.paused, state.buffering, state.positionMs, state.durationMs, state.active]);
+    var json = JSON.stringify([state.uri, state.ad, state.paused, state.buffering, state.positionMs, state.durationMs, state.active, state.shuffle, state.repeat]);
     if (!force && json === lastJson) return;
     lastJson = json;
     post(state);
@@ -518,6 +579,14 @@ const PAGE_SCRIPT = String.raw`
       return skip.call(player);
     }); },
     seek: function (a) { return here("seek", function () { return services.player.seekTo(Number(a.positionMs) || 0); }); },
+    shuffle: function (a) { return here("shuffle", function () { return services.player.setShuffle(!!a.on); }); },
+    repeat: function (a) { return here("repeat", function () { return services.player.setRepeat(Number(a.mode) || 0); }); },
+    rate: function (a) {
+      var value = Number(a.rate);
+      musicRate = value >= 0.5 && value <= 2 ? value : 1;
+      if (window.__wavrRefreshRates) window.__wavrRefreshRates();
+      return true;
+    },
     lowQuality: function () {
       var harmony = services.sdk && services.sdk.harmony;
       var target = [harmony && harmony._streamer, harmony].find(function (t) { return t && typeof t.setMediaPlaybackQuality === "function"; });

@@ -226,8 +226,17 @@ contextBridge.exposeInMainWorld('wavrDesktop', {
   // the current track's Spotify URI, play/pause and seeks; the main
   // process plays the same track muted in a hidden Spotify window.
   spotifyMirror: {
-    track: (track: { uri: string | null; playing: boolean; positionMs: number } | null) =>
-      ipcRenderer.send('wavr-spotify-mirror:track', track),
+    track: (
+      track: {
+        uri: string | null;
+        playing: boolean;
+        positionMs: number;
+        nextUri?: string | null;
+        rate?: number;
+        shuffle?: boolean;
+        repeat?: number;
+      } | null,
+    ) => ipcRenderer.send('wavr-spotify-mirror:track', track),
     playState: (state: { playing: boolean; positionMs: number }) =>
       ipcRenderer.send('wavr-spotify-mirror:play-state', state),
     seek: (state: { positionMs: number }) => ipcRenderer.send('wavr-spotify-mirror:seek', state),

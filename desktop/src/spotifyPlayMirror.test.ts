@@ -13,7 +13,7 @@ vi.mock('./configStore', () => ({
   configSet: () => {},
 }));
 
-const { consoleMessageText, drmRetryDue, isLanded, isSpotifyCardActive, landWaitExpired, mayControl, mirrorEnabledFromConfig, notLandedReason, NO_WIDEVINE_REASON, pagePositionAt, pageStateStale, parseSpotifyTrackUri, PAUSE_SCRIPT, rateLimitRetryMs, reassertBudget, refusedRetryMs, RESUME_SCRIPT, shouldAlign, startRefusalReason, trackIdOfUri, wentOnByItself, yieldedRetryDue } =
+const { aheadOfLocal, consoleMessageText, drmRetryDue, isLanded, isSpotifyCardActive, landWaitExpired, licenceRefused, mayControl, mirrorEnabledFromConfig, notLandedReason, NO_WIDEVINE_REASON, pagePositionAt, pageStateStale, parseSpotifyTrackUri, PAUSE_SCRIPT, playsOnAfterStop, rateLimitRetryMs, reassertBudget, refusedRetryMs, restarted, RESUME_SCRIPT, shouldAlign, startRefusalReason, stopsAtEnd, stopsBeforeStart, trackIdOfUri, untilStop, wentOnByItself, yieldedRetryDue } =
   await import('./spotifyPlayMirror');
 const { PLAY_COUNT_CONSOLE_PREFIX, spotifyPlayMirrorPageScript } = await import('./spotifyPlayMirrorPage');
 
@@ -361,3 +361,63 @@ describe('isSpotifyCardActive (a fact about the active device, not the card choi
     expect(isSpotifyCardActive({ ...active, enabled: false })).toBe(false);
   });
 });
+
+describe('Spotishit PlayCountRules parity', () => {
+  const NEXT = 'spotify:track:1111111111111111111111';
+  const LEFT = 'spotify:track:2222222222222222222222';
+
+  it('stopsAtEnd pauses when Spotify next is unknown or differs, unless repeating one song', () => {
+    expect(stopsAtEnd(null, NEXT, false)).toBe(true);
+    expect(stopsAtEnd(LEFT, NEXT, false)).toBe(true);
+    expect(stopsAtEnd(NEXT, NEXT, false)).toBe(false);
+    expect(stopsAtEnd(null, NEXT, true)).toBe(false);
+  });
+
+  it('untilStop accounts for stopBeforeEndMs and playback rate', () => {
+    expect(untilStop(190_000, 200_000, 1)).toBe(8_800);
+    expect(untilStop(190_000, 200_000, 2)).toBe(4_400);
+    expect(untilStop(199_500, 200_000, 1)).toBe(0);
+  });
+
+  it('aheadOfLocal lets the page stay on wavr\'s exact next song near the end', () => {
+    expect(aheadOfLocal(NEXT, NEXT, 5_000)).toBe(true);
+    expect(aheadOfLocal(NEXT, NEXT, 12_000)).toBe(false);
+    expect(aheadOfLocal(LEFT, NEXT, 5_000)).toBe(false);
+    expect(aheadOfLocal(NEXT, null, 5_000)).toBe(false);
+  });
+
+  it('stopsBeforeStart pauses a stray third track but leaves the previous song alone', () => {
+    expect(stopsBeforeStart('spotify:track:other', URI, LEFT, false, false)).toBe(true);
+    expect(stopsBeforeStart(LEFT, URI, LEFT, false, false)).toBe(false);
+    expect(stopsBeforeStart(URI, URI, LEFT, false, false)).toBe(false);
+  });
+
+  it('playsOnAfterStop resumes when seeking back inside the track', () => {
+    expect(playsOnAfterStop(120_000, 200_000)).toBe(true);
+    expect(playsOnAfterStop(190_000, 200_000)).toBe(false);
+  });
+
+  it('restarted detects repeat-one wrap at the end of a track', () => {
+    expect(restarted(197_000, 200_000, 500, 1_000)).toBe(true);
+    expect(restarted(60_000, 200_000, 500, 1_000)).toBe(false);
+    expect(restarted(197_000, 200_000, 198_000, 1_000)).toBe(false);
+  });
+
+  it('licenceRefused matches only HTTP 403 on Widevine licence endpoint', () => {
+    expect(licenceRefused('https://spclient.wg.spotify.com/widevine-license/v1/audio/license?x=1', 403)).toBe(true);
+    expect(licenceRefused('https://spclient.wg.spotify.com/widevine-license/v1/audio/license', 500)).toBe(false);
+    expect(licenceRefused('https://api.spotify.com/v1/me/player', 403)).toBe(false);
+  });
+
+  it('page script includes Spotishit unrendered, video-codec, queue, licence, rate, shuffle, and repeat hooks', () => {
+    const script = spotifyPlayMirrorPageScript('Web Player (Chrome)', true);
+    expect(script).toContain('display:none!important');
+    expect(script).toContain('VIDEO_CODEC');
+    expect(script).toContain('watchQueue');
+    expect(script).toContain('licenceRefused');
+    expect(script).toContain('musicRate');
+    expect(script).toContain('setShuffle');
+    expect(script).toContain('setRepeat');
+  });
+});
+

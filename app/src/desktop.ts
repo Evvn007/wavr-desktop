@@ -294,6 +294,10 @@ interface DesktopApi {
         title?: string;
         artist?: string;
         durationMs?: number;
+        nextUri?: string | null;
+        rate?: number;
+        shuffle?: boolean;
+        repeat?: number;
       } | null,
     ): void;
     playState(state: { playing: boolean; positionMs: number }): void;
