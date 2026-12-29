@@ -184,28 +184,46 @@ export function AmbientRimLight({
         }}
       />
 
-      {/* Previous palette glow layer (smoothly fades out during track transitions) */}
+      {/* Previous palette glow layer (real 950ms fade-out during track transitions) */}
       {crossfading && (
         <div
-          className="absolute inset-0 opacity-0 transition-opacity duration-950 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          style={{ background: buildGlowSpreadBg(pp, ps, settings.glowBlur) }}
+          key={`prev-${pp}-${ps}-${p}-${s}`}
+          className="absolute inset-0"
+          style={{
+            ['--lumn-target' as string]: playing ? 0.92 : 0.54,
+            background: buildGlowSpreadBg(pp, ps, settings.glowBlur),
+            animation: 'lumn-fade-out 950ms cubic-bezier(0.22, 1, 0.36, 1) forwards',
+            willChange: 'opacity',
+          }}
         />
       )}
 
       {/* Active premium merged edge spread (zero per-frame blur filter, smooth bass pulse) */}
       <div
-        key={`glow-${p}-${s}`}
-        className={`absolute inset-0 transition-opacity duration-950 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-          isAnimating && playing && settings.gradientMode === 'music-sync'
-            ? 'animate-[lumn-bass-pulse_2.1s_ease-in-out_infinite]'
-            : ''
-        }`}
-        style={{
-          opacity: playing ? 0.92 : 0.54,
-          background: buildGlowSpreadBg(p, s, settings.glowBlur),
-          willChange: 'opacity',
-        }}
-      />
+        key={`fade-${p}-${s}`}
+        className="absolute inset-0"
+        style={
+          crossfading
+            ? {
+                animation: 'lumn-fade-in 950ms cubic-bezier(0.22, 1, 0.36, 1) both',
+                willChange: 'opacity',
+              }
+            : undefined
+        }
+      >
+        <div
+          className={`absolute inset-0 transition-opacity duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            isAnimating && playing && settings.gradientMode === 'music-sync'
+              ? 'animate-[lumn-bass-pulse_2.1s_ease-in-out_infinite]'
+              : ''
+          }`}
+          style={{
+            opacity: playing ? 0.92 : 0.54,
+            background: buildGlowSpreadBg(p, s, settings.glowBlur),
+            willChange: 'opacity',
+          }}
+        />
+      </div>
 
       {/* Crisp sharp rounded rotating border strip */}
       <div

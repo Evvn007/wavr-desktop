@@ -200,8 +200,8 @@ function saveState(): void {
   if (state) configSet({ [STATE_KEY]: state });
 }
 
-/** Default-on migration rule: unset means on; only an explicit false is off. */
-export const catchupEnabledFromConfig = (value: unknown): boolean => value !== false;
+/** Replaying a different song later requires an explicit opt-in. */
+export const catchupEnabledFromConfig = (value: unknown): boolean => value === true;
 export const catchupEnabled = (): boolean => catchupEnabledFromConfig(configGet()[ENABLED_KEY]);
 export const catchupMobileData = (): boolean => configGet()[MOBILE_KEY] === true;
 export const leaveOutAds = (): boolean => configGet()[LEAVE_OUT_ADS_KEY] !== false;
@@ -227,14 +227,9 @@ const log = (message: string) => console.log(`wavr: spotify catchup ${message}`)
 
 export function initCatchup(h: CatchupHost): void {
   host = h;
-  // Default-on migration, same rule as the mirror switch.
-  if (configGet()[ENABLED_KEY] === undefined) configSet({ [ENABLED_KEY]: true });
+  // Older builds wrote true even without user input. Keep stored choices
+  // and pending entries, but never start a different song at launch.
   loadState();
-  // A queue left from the last session sends itself as soon as wavr is
-  // idle and the page can register — not a minute later, and never
-  // waiting on the Discord card choice (mirrorEnabled is the explicit
-  // counting switch only).
-  scheduleEvaluate(1_000);
 }
 
 // ---- recorder ------------------------------------------------------------------
@@ -321,7 +316,16 @@ export function catchupOnLocal(report: CatchupLocalReport): void {
   listen.wasCounting = report.pageCounting;
 }
 
-/** The mirror gave up on this track: the listen is kept, not excluded. */
+/** A licence refusal must not turn into another automatic playback attempt. */
+export function suppressDeniedListen(uri: string): void {
+  if (listen?.uri === uri) listen.excluded = true;
+}
+
+export function stopCatchupForLocalAudio(): void {
+  manualUntil = 0;
+  if (replay) stopReplay('local audio started', 0);
+}
+
 export function catchupOnGiveUp(uri: string): void {
   if (listen && listen.uri === uri) log(`mirror gave up on ${uri}; keeping the listen for Catchup`);
 }
@@ -331,12 +335,7 @@ export function catchupOnStop(): void {
   scheduleEvaluate(CATCHUP_RULES.idleWaitMs + 1_000);
 }
 
-/**
- * Wavr went idle/paused, the page became ready/registered, or counting
- * was switched back on: a waiting queue should drain by itself. The
- * blocker still holds it while listening / inside the idle wait, and
- * evaluate() re-asks exactly when that wait ends.
- */
+// Only a manual catch-up session may resume when the page becomes ready.
 export function catchupOnIdle(): void {
   scheduleEvaluate(1_000);
 }
@@ -425,6 +424,7 @@ export function catchupSetMetered(value: boolean): void {
 
 function blocker(manual: boolean): string | null {
   if (!catchupEnabled()) return 'Spotify Catchup is off';
+  if (!manual) return 'Choose Catch up now to replay these songs';
   if (host && !host.mirrorEnabled()) return 'Count plays on Spotify is off';
   if (host?.listening()) return 'Waiting while you listen';
   if (!manual && Date.now() - lastListeningAt < CATCHUP_RULES.idleWaitMs && lastListeningAt > 0) {
@@ -446,6 +446,7 @@ function blockedRetryMs(manual: boolean): number {
 
 function scheduleEvaluate(delayMs: number): void {
   if (evaluateTimer) clearTimeout(evaluateTimer);
+  if (Date.now() >= manualUntil) return;
   evaluateTimer = setTimeout(() => {
     evaluateTimer = null;
     void evaluate();
@@ -455,8 +456,9 @@ function scheduleEvaluate(delayMs: number): void {
 async function evaluate(): Promise<void> {
   if (!host || replay) return;
   const s = loadState();
-  if (s.pending.length === 0) return;
+  if (s.pending.length === 0) { manualUntil = 0; return; }
   const manual = Date.now() < manualUntil;
+  if (!manual) return;
   const blocked = blocker(manual);
   if (blocked) {
     scheduleEvaluate(blockedRetryMs(manual));
@@ -466,7 +468,8 @@ async function evaluate(): Promise<void> {
     scheduleEvaluate(CATCHUP_RULES.recheckMs);
     return;
   }
-  if (!replay && blocker(manual)) {
+  if (replay || Date.now() >= manualUntil) return;
+  if (blocker(manual)) {
     scheduleEvaluate(blockedRetryMs(manual));
     return;
   }
@@ -686,6 +689,7 @@ export function catchupSnapshot(): CatchupSnapshot {
 export function setCatchupEnabled(on: boolean): CatchupSnapshot {
   configSet({ [ENABLED_KEY]: on });
   if (!on) {
+    manualUntil = 0;
     listen = null;
     if (replay) stopReplay('Spotify Catchup is off', 0);
   } else {
@@ -707,6 +711,7 @@ export function setLeaveOutAds(on: boolean): CatchupSnapshot {
 }
 
 export function catchUpNow(): CatchupSnapshot {
+  if (!catchupEnabled() || host?.listening()) return catchupSnapshot();
   manualUntil = Date.now() + 4 * 60 * 60_000;
   backoffUntil = 0;
   triedThisSession.clear();

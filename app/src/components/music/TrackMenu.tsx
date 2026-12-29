@@ -722,14 +722,10 @@ export async function formatStatusLogLines(): Promise<string[]> {
   else if (!mirror) lines.push('Spotify mirror: could not read state');
   else
     lines.push(
-      `Spotify mirror: ${mirror.enabled ? 'enabled' : 'disabled'}, status=${mirror.status}, web player ${mirror.status === 'counting' ? 'landed on the track (counting)' : mirror.landed ? 'landed on the track (paused)' : 'not landed yet'}${mirror.ad ? ', ad playing' : ''}`,
+      `Spotify mirror: ${mirror.enabled ? 'enabled' : 'disabled'}, status=${mirror.status === 'counting' ? 'playing' : mirror.status}, web player ${mirror.status === 'counting' ? 'reports playback (credit unknown)' : mirror.landed ? 'landed on the track (paused)' : mirror.status === 'error' ? 'unavailable for this track' : 'not landed yet'}${mirror.ad ? ', ad playing' : ''}`,
       `Spotify mirror track: ${mirror.uri ?? 'none'}${mirror.lastError ? `, error: ${mirror.lastError}` : ''}`,
-      ...(mirror.landed
-        ? []
-        : [
-            `Spotify mirror reason: ${mirror.reason ?? 'not reported by this build'}`,
-            `Spotify mirror page: drm=${mirror.drmSupported ?? 'unknown'}, services=${mirror.pageReady ?? 'unknown'}, device=${mirror.deviceRegistered ?? 'unknown'}, starts=${mirror.starts ?? 'unknown'}, pageTrack=${mirror.pageUri ?? 'none'}, pagePaused=${mirror.pagePaused ?? 'unknown'}, pageActive=${mirror.pageActive ?? 'unknown'}`,
-          ]),
+      `Spotify mirror page: drm=${mirror.drmSupported ?? 'unknown'}, services=${mirror.pageReady ?? 'unknown'}, device=${mirror.deviceRegistered ?? 'unknown'}, starts=${mirror.starts ?? 'unknown'}, matching=${mirror.uri && mirror.pageUri ? mirror.uri === mirror.pageUri : 'unknown'}, paused=${mirror.pagePaused ?? 'unknown'}, active=${mirror.pageActive ?? 'unknown'}, buffering=${mirror.pageBuffering ?? 'unknown'}, recentProgress=${mirror.progressObserved ?? 'unknown'}`,
+      ...(mirror.landed ? [] : [`Spotify mirror reason: ${mirror.reason ?? 'not reported by this build'}`]),
     );
   const discord = discordSnapshot();
   const desktopDiscord = await desktop?.discordStatus?.().catch(() => null);

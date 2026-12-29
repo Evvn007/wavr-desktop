@@ -41,7 +41,30 @@ export function useSpotifyPlaylistInfo(playlistId: string) {
 }
 
 /** How many tracks are looked up on YouTube Music at once (with per-lookup timeout so slots never stall). */
-const MATCH_PARALLELISM = 5;
+const MATCH_PARALLELISM = 2;
+
+// One background lookup across ALL mounted shelves. Round-robin jobs so a
+// long playlist cannot fill the provider queue. Explicit plays bypass this lane.
+const pendingJobs = new Set<PlaylistJob>();
+let busy = false;
+let nextBackgroundAt = 0;
+let wake: ReturnType<typeof setTimeout> | undefined;
+function drainJobs() {
+  if (busy || wake !== undefined || !pendingJobs.size) return;
+  const wait = Math.min(450, nextBackgroundAt - Date.now());
+  if (wait > 0) {
+    wake = setTimeout(() => { wake = undefined; drainJobs(); }, wait);
+    return;
+  }
+  for (const job of pendingJobs) {
+    pendingJobs.delete(job);
+    if (!job.subscribed) continue;
+    busy = true;
+    if (job.runBackground()) return;
+    busy = false;
+  }
+}
+
 
 export interface SpotifyRows {
   status: 'loading' | 'ready' | 'error';
@@ -71,11 +94,12 @@ class PlaylistJob {
   private readonly playWaiters = new Map<number, (rows: Track[], index: number) => void>();
   private readonly playWaiterTimers = new Map<number, ReturnType<typeof setTimeout>>();
   private priorityIndex = -1;
-  private rematchTimer: ReturnType<typeof setInterval> | null = null;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly load: (onPage: (soFar: SpotifyTrack[], total: number) => void) => Promise<SpotifyTrack[]>,
     private readonly parallelism: number = MATCH_PARALLELISM,
+    private readonly settleMs = 0,
   ) {}
 
   get subscribed() {
@@ -84,21 +108,34 @@ class PlaylistJob {
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    this.start();
-    if (!this.rematchTimer) {
-      // Missing rows recover on their own while the page is open;
-      // previously only a revisit/retry re-matched them, so a search
-      // page left open kept dead "Not found" rows forever.
-      this.rematchTimer = setInterval(() => this.rematchMissing(), 20_000);
+    if (this.listeners.size === 1 && this.settleMs) {
+      this.settleTimer = setTimeout(() => {
+        this.settleTimer = undefined;
+        this.pump();
+      }, this.settleMs);
     }
+    this.start();
     return () => {
       this.listeners.delete(listener);
-      if (!this.listeners.size && this.rematchTimer) {
-        clearInterval(this.rematchTimer);
-        this.rematchTimer = null;
+      if (this.listeners.size) return;
+      pendingJobs.delete(this);
+      clearTimeout(this.settleTimer);
+      this.settleTimer = undefined;
+      this.cancelPlay();
+      if (!pendingJobs.size) {
+        clearTimeout(wake);
+        wake = undefined;
+        nextBackgroundAt = 0;
       }
     };
   };
+
+  private cancelPlay() {
+    for (const timer of this.playWaiterTimers.values()) clearTimeout(timer);
+    this.playWaiterTimers.clear();
+    this.playWaiters.clear();
+    this.priorityIndex = -1;
+  }
 
   /**
    * First click on a still-matching/missing row: match that row first
@@ -106,12 +143,11 @@ class PlaylistJob {
    * of the click doing nothing (the phone resolves on tap).
    */
   requestPlay(index: number, play: (rows: Track[], index: number) => void) {
+    this.cancelPlay();
     const row = this.state.rows[index];
     if (row && !row.unavailable) return play(this.state.rows, index);
     this.playWaiters.set(index, play);
     this.priorityIndex = index;
-    const prevTimer = this.playWaiterTimers.get(index);
-    if (prevTimer !== undefined) clearTimeout(prevTimer);
     this.playWaiterTimers.set(
       index,
       setTimeout(() => {
@@ -179,47 +215,54 @@ class PlaylistJob {
     this.pump();
   }
 
-  /** Keeps up to MATCH_PARALLELISM lookups going, in order, while someone is looking. */
   private pump() {
-    while (this.inFlight.size < this.parallelism && this.listeners.size > 0) {
-      const priority =
-        this.priorityIndex >= 0 &&
-        this.state.rows[this.priorityIndex]?.unavailable === 'matching' &&
-        !this.inFlight.has(this.priorityIndex)
-          ? this.priorityIndex
-          : -1;
-      if (priority >= 0) this.priorityIndex = -1;
-      const index =
-        priority >= 0
-          ? priority
-          : this.state.rows.findIndex((r, i) => r.unavailable === 'matching' && !this.inFlight.has(i));
-      if (index < 0) return;
-      this.inFlight.add(index);
-      const track = this.source[index]!;
-      // Each provider attempt already has a timeout. Queue time must not
-      // turn a slow match into a miss or discard the eventual playable row.
-      void matchToYouTube(track)
-        .catch(() => undefined)
-        .then((found) => {
-          const rows = [...this.state.rows];
-          rows[index] = found ?? pendingTrack(track, found === undefined ? 'retry' : 'missing');
-          this.emit({ rows });
-          const timer = this.playWaiterTimers.get(index);
-          if (timer !== undefined) {
-            clearTimeout(timer);
-            this.playWaiterTimers.delete(index);
-          }
-          const play = this.playWaiters.get(index);
-          if (play) {
-            this.playWaiters.delete(index);
-            if (found) play(rows, index);
-          }
-        })
-        .finally(() => {
-          this.inFlight.delete(index);
-          this.pump();
-        });
+    if (!this.subscribed) return;
+    const priority = this.priorityIndex;
+    if (priority >= 0 && this.state.rows[priority]?.unavailable === 'matching') {
+      this.priorityIndex = -1;
+      if (!this.inFlight.has(priority)) this.lookup(priority, false);
     }
+    if (this.settleTimer !== undefined || this.inFlight.size >= this.parallelism) return;
+    pendingJobs.add(this);
+    drainJobs();
+  }
+
+  runBackground(): boolean {
+    const index = this.state.rows.findIndex((row, i) => row.unavailable === 'matching' && !this.inFlight.has(i));
+    if (index < 0) return false;
+    nextBackgroundAt = Date.now() + 450;
+    this.lookup(index, true);
+    return true;
+  }
+
+  private lookup(index: number, background: boolean) {
+    this.inFlight.add(index);
+    const track = this.source[index]!;
+    // Each provider attempt already has a timeout. Queue time must not
+    // turn a slow match into a miss or discard the eventual playable row.
+    void matchToYouTube(track)
+      .catch(() => undefined)
+      .then((found) => {
+        const rows = [...this.state.rows];
+        rows[index] = found ?? pendingTrack(track, found === undefined ? 'retry' : 'missing');
+        this.emit({ rows });
+        const timer = this.playWaiterTimers.get(index);
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          this.playWaiterTimers.delete(index);
+        }
+        const play = this.playWaiters.get(index);
+        if (play) {
+          this.playWaiters.delete(index);
+          if (found) play(rows, index);
+        }
+      })
+      .finally(() => {
+        this.inFlight.delete(index);
+        if (background) busy = false;
+        this.pump();
+        drainJobs();
+      });
   }
 }
 
@@ -346,10 +389,9 @@ export function useSpotifyTrackRows(
   let job = jobs.get(jobKey);
   if (!job && tracks) {
     const source = tracks;
-    // Search rows match 3 at a time, not 5: every prefix typed makes
-    // a job, and 5 concurrent YouTube searches per job is what starved
-    // playback resolve/preload and settled rows "missing".
-    job = new PlaylistJob(async (onPage) => { onPage(source, source.length); return source; }, parallelism);
+    // Show metadata immediately, but avoid searching every typed prefix.
+    job = new PlaylistJob(async (onPage) => { onPage(source, source.length); return source; },
+      parallelism, key.startsWith('search:') ? 280 : 0);
     rememberJob(jobKey, job);
   }
   const current = job;

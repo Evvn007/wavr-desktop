@@ -7,9 +7,7 @@
 // it stops. Set WAVR_REUSE_DEV_SERVER=1 to use a Vite you started yourself.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 process.env.VITE_PARTY_SERVER_URL ??= 'https://wavr-party.onrender.com';
@@ -47,49 +45,9 @@ if (build.status !== 0) {
   process.exit(build.status ?? 1);
 }
 
-const rawElectronBin = createRequire(`${desktopDir}package.json`)('electron');
-let electronBin = rawElectronBin;
-if (process.platform === 'win32') {
-  const wavrBin = join(dirname(rawElectronBin), 'wavr.exe');
-  const findRcedit = () => {
-    const rootPnpm = join(desktopDir, '..', 'node_modules', '.pnpm');
-    if (!existsSync(rootPnpm)) return null;
-    for (const dir of readdirSync(rootPnpm)) {
-      if (!dir.startsWith('electron-winstaller@')) continue;
-      const exe = join(rootPnpm, dir, 'node_modules', 'electron-winstaller', 'vendor', 'rcedit.exe');
-      if (existsSync(exe)) return exe;
-    }
-    return null;
-  };
-  try {
-    const srcStat = statSync(rawElectronBin);
-    const patchedFlag = `${wavrBin}.patched`;
-    const isPatched = existsSync(wavrBin) && existsSync(patchedFlag);
-    if (!isPatched) {
-      copyFileSync(rawElectronBin, wavrBin);
-      const rceditExe = findRcedit();
-      const iconPath = join(desktopDir, 'build', 'icon.ico');
-      if (rceditExe) {
-        const args = [
-          wavrBin,
-          '--set-version-string', 'ProductName', 'wavr',
-          '--set-version-string', 'FileDescription', 'wavr',
-          '--set-version-string', 'InternalName', 'wavr',
-          '--set-version-string', 'OriginalFilename', 'wavr.exe',
-          ...(existsSync(iconPath) ? ['--set-icon', iconPath] : []),
-        ];
-        const res = spawnSync(rceditExe, args, { stdio: 'ignore' });
-        if (res.status === 0) {
-          const fs = await import('node:fs');
-          fs.writeFileSync(patchedFlag, String(srcStat.size));
-        }
-      }
-    }
-    electronBin = wavrBin;
-  } catch {
-    // Keep default electron binary if copy fails (e.g., locked file).
-  }
-}
+// Run the vendor binary unchanged. Patching the executable's Windows
+// resources changes its signed contents. main.ts supplies the app icon.
+const electronBin = createRequire(`${desktopDir}package.json`)('electron');
 const electron = spawn(electronBin, ['.', '--dev'], { cwd: desktopDir, stdio: 'inherit' });
 
 const shutdown = async (code = 0) => {

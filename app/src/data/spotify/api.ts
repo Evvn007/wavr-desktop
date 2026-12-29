@@ -1,5 +1,5 @@
 import type { SpotifyPlaylist, SpotifyTrack } from '@wavr/shared/bridge';
-import { best, queries, type MatchCandidate } from '@/data/match/trackMatcher';
+import { best, queries, sharesArtist, type MatchCandidate } from '@/data/match/trackMatcher';
 import { searchSongs } from '@/data/music/api';
 import type { Track } from '@/data/music/types';
 import { getBridge } from '@/extension/bridge';
@@ -164,12 +164,15 @@ export function matchToYouTube(track: SpotifyTrack): Promise<Track | null> {
           break;
         } catch {
           sawError = true;
+          if (attempt === 1) throw new Error('Song matching temporarily unavailable');
           if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 250));
         }
       }
       if (!candidates?.length) continue;
-      const scored = best(candidates.map((c) => ({ ...candidateOf(c), track: c })), target);
-      found = scored?.track ?? candidates[0] ?? null;
+      const scored = best(candidates.map((c) => ({ ...candidateOf(c), track: c }))
+        .filter(c => !target.artist || !c.artist || sharesArtist(target.artist, c.artist)), target);
+      // Never label an unrelated first hit with the requested Spotify ID.
+      found = scored?.track ?? null;
       if (found) break;
     }
     // The matched song keeps its Spotify id, so the play-count mirror knows
@@ -236,7 +239,7 @@ export function resolveSpotifyCounterpartId(track: {
         { timeoutMs: 20_000 },
       );
       const pick = best(
-        hits.map((h) => ({
+        hits.filter(h => !track.artist || sharesArtist(track.artist, h.artist)).map((h) => ({
           title: h.title,
           artist: h.artist,
           durationSec: h.durationMs > 0 ? Math.round(h.durationMs / 1000) : null,

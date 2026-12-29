@@ -475,6 +475,7 @@ export function FullScreenPlayer() {
   const artFlyRef = useRef<HTMLDivElement>(null);
   const animsRef = useRef<Animation[]>([]);
   const hasOpenedRef = useRef(false);
+  const usedIrisRef = useRef(false);
   const playingRef = useRef(playing);
   playingRef.current = playing;
 
@@ -492,6 +493,7 @@ export function FullScreenPlayer() {
 
     const launchOpen = (fromClip: string, fromArt: string | null, fromOpacity = 1) => {
       hasOpenedRef.current = true;
+      usedIrisRef.current = fromClip.startsWith('circle(');
       cancelAnims();
       root.style.clipPath = '';
       root.style.opacity = '';
@@ -502,8 +504,9 @@ export function FullScreenPlayer() {
       if (!reducedMotion) {
         root.style.willChange = 'clip-path, opacity';
         const nextAnims: Animation[] = [];
-        const clipAnim = runAnim(root, [{ clipPath: fromClip }, { clipPath: fromClip.startsWith('circle(') ? (coverIris()?.end ?? 'circle(150%)') : OPEN_CLIP }], {
-          duration: 420,
+        const endClip = fromClip.startsWith('circle(') ? (coverIris()?.end ?? 'circle(150%)') : OPEN_CLIP;
+        const clipAnim = runAnim(root, [{ clipPath: fromClip }, { clipPath: endClip }], {
+          duration: 460,
           easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
         });
         if (clipAnim) nextAnims.push(clipAnim);
@@ -530,12 +533,14 @@ export function FullScreenPlayer() {
 
     if (fullScreenPhase === 'opening') {
       if (hasOpenedRef.current) {
-        const cur = readMorphState(root, artFly, getPillClipPath());
+        const fallbackClip = usedIrisRef.current ? (coverIris()?.end ?? 'circle(150%)') : getPillClipPath();
+        const cur = readMorphState(root, artFly, fallbackClip);
         launchOpen(cur.clip, cur.art, cur.opacity);
         return;
       }
 
-      const iris = !reducedMotion && !(panel === 'lyrics' && lyricStyle === 'celestial') ? coverIris() : null;
+      const iris = !reducedMotion ? coverIris() : null;
+      usedIrisRef.current = Boolean(iris);
       const pillClip = iris?.start ?? getPillClipPath();
       const artFlip = reducedMotion ? null : artFlipTransform(artSlotRef.current, playingRef.current);
 
@@ -557,10 +562,10 @@ export function FullScreenPlayer() {
         root.style.willChange = 'auto';
         if (artFly) artFly.style.willChange = 'auto';
         setSettled(true);
-      }, reducedMotion ? 16 : 430);
+      }, reducedMotion ? 16 : 470);
       const blurTimer = setTimeout(() => {
         setBlurReady(true);
-      }, reducedMotion ? 16 : 630);
+      }, reducedMotion ? 16 : 640);
       return () => {
         clearTimeout(settleTimer);
         clearTimeout(blurTimer);
@@ -568,7 +573,9 @@ export function FullScreenPlayer() {
     }
 
     if (fullScreenPhase === 'closing') {
-      const cur = readMorphState(root, artFly, OPEN_CLIP);
+      const targetIris = !reducedMotion ? coverIris() : null;
+      const cur = readMorphState(root, artFly, usedIrisRef.current && targetIris ? targetIris.end : OPEN_CLIP);
+      const useIris = Boolean(targetIris) && (usedIrisRef.current || cur.clip.startsWith('circle('));
       cancelAnims();
       root.style.clipPath = '';
       root.style.transform = '';
@@ -576,7 +583,11 @@ export function FullScreenPlayer() {
       root.style.transition = '';
       if (artFly) artFly.style.transform = '';
 
-      const pillClip = cur.clip.startsWith('circle(') ? (coverIris()?.start ?? 'circle(0%)') : getPillClipPath();
+      // Keep both keyframes in the same clip-path function so CSS never snaps between inset() and circle().
+      const fromClip = useIris
+        ? (cur.clip.startsWith('circle(') ? cur.clip : targetIris!.end)
+        : (cur.clip.startsWith('inset(') ? cur.clip : OPEN_CLIP);
+      const pillClip = useIris ? targetIris!.start : getPillClipPath();
       const artFlip = reducedMotion ? null : artFlipTransform(artSlotRef.current, playingRef.current);
 
       root.dataset.fsPhase = 'closing';
@@ -586,7 +597,7 @@ export function FullScreenPlayer() {
         const clipAnim = runAnim(
           root,
           [
-            { clipPath: cur.clip, transform: cur.transform, borderRadius: cur.borderRadius },
+            { clipPath: fromClip, transform: cur.transform, borderRadius: cur.borderRadius },
             { clipPath: pillClip, transform: IDENTITY_TRANSFORM, borderRadius: '0px' },
           ],
           {
@@ -1114,8 +1125,17 @@ export function FullScreenPlayer() {
                   const cover = event.currentTarget;
                   if (!cover.dataset.depth || event.pointerType !== 'mouse' || document.documentElement.dataset.motion === 'minimal') return;
                   const r = cover.getBoundingClientRect();
-                  cover.style.setProperty('--light-x', `${100 * (event.clientX - r.left) / r.width}%`);
-                  cover.style.setProperty('--light-y', `${100 * (event.clientY - r.top) / r.height}%`);
+                  const nx = (event.clientX - r.left) / r.width;
+                  const ny = (event.clientY - r.top) / r.height;
+                  cover.style.setProperty('--light-x', `${(nx * 100).toFixed(2)}%`);
+                  cover.style.setProperty('--light-y', `${(ny * 100).toFixed(2)}%`);
+                  cover.style.setProperty('--tilt-x', `${((0.5 - ny) * 6).toFixed(2)}deg`);
+                  cover.style.setProperty('--tilt-y', `${((nx - 0.5) * 6).toFixed(2)}deg`);
+                }}
+                onPointerLeave={(event) => {
+                  const cover = event.currentTarget;
+                  cover.style.removeProperty('--tilt-x');
+                  cover.style.removeProperty('--tilt-y');
                 }}
                 className={`relative rounded-[10px] shadow-[0_8px_32px_#00000040] transition-[scale] duration-450 ease-[cubic-bezier(0.34,1.3,0.64,1)] motion-reduce:transition-none ${
                   showLyrics && lyricStyle === 'celestial'
@@ -1297,7 +1317,7 @@ export function FullScreenPlayer() {
             }
             aria-label="Lyrics"
           >
-            {lyricsDragHandle}
+            {lyricStyle !== 'celestial' && lyricsDragHandle}
             {/* Mount unblurred lyrics right after the expand finishes, then enable line blur. */}
             {settled &&
               (lyricStyle === 'classic' ? (

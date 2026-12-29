@@ -233,6 +233,62 @@ describe('YouTubeEngine cold-start lossless wait + background addon fusion', () 
     worthSwappingMock.mockReturnValue(true);
   });
 
+  function directFixture() {
+    const engine = new YouTubeEngine(makeAudio());
+    const manager = { waitForFinish: vi.fn(async () => {}), destroy: vi.fn(async () => {}) };
+    const player = {
+      preload: vi.fn(async () => manager), destroyAllPreloads: vi.fn(),
+      unload: vi.fn(async () => {}), load: vi.fn(async () => {}),
+      getMediaElement: () => ({}), seekRange: () => ({ end: 200 }),
+    };
+    const yt = {};
+    resolvePlayerMock.mockImplementation((_yt, videoId) => ({
+      videoId, client: 'VISIONOS', signed: false, yt,
+      info: {
+        streaming_data: { adaptive_formats: [{ has_audio: true, url: 'https://example.invalid' }] },
+        basic_info: { title: 'fixture', duration: 200 },
+        toDash: async () => '<MPD/>',
+      },
+    }));
+    Object.assign(engine, { player, yt, selectAudio: () => ({ label: 'opus', stats: {} }) });
+    return { engine, player, manager };
+  }
+
+  it('hands the prepared DASH manager to the same deck without resolving twice', async () => {
+    const { engine, player, manager } = directFixture();
+    const signal = new AbortController().signal;
+    await engine.prepareAhead('second', signal);
+    await engine.prepareAhead('second', signal);
+    expect(player.preload).toHaveBeenCalledTimes(1);
+    expect(manager.waitForFinish).toHaveBeenCalledOnce();
+    expect(player.load).not.toHaveBeenCalled();
+    await engine.load('second', { prefetch: true, autoplay: false });
+    expect(player.load).toHaveBeenCalledWith(manager, 0, 'application/dash+xml');
+    expect(resolvePlayerMock).toHaveBeenCalledOnce();
+    expect(engine.hasAhead('second')).toBe(false);
+  });
+
+  it('releases removed queue entries and ignores a stale resolver', async () => {
+    const { engine, manager } = directFixture();
+    const controller = new AbortController();
+    await engine.prepareAhead('second', controller.signal);
+    engine.retainAhead([]);
+    expect(manager.destroy).toHaveBeenCalledOnce();
+    const pending = engine.prepareAhead('third', controller.signal);
+    controller.abort();
+    await pending;
+    expect(engine.hasAhead('third')).toBe(false);
+  });
+
+  it('retries a rejected manager cold without excluding the working client', async () => {
+    const { engine, player } = directFixture();
+    await engine.prepareAhead('second', new AbortController().signal);
+    player.load.mockRejectedValueOnce(new Error('expired'));
+    await engine.load('second', { prefetch: true, autoplay: false });
+    expect(player.load).toHaveBeenCalledTimes(2);
+    expect(resolvePlayerMock).toHaveBeenCalledTimes(2);
+  });
+
   it('waits for the addon on cold start so lossless, not opus, plays first', async () => {
     let resolveAddon!: (value: typeof sampleStream | null) => void;
     addonStreamForMock.mockImplementation(

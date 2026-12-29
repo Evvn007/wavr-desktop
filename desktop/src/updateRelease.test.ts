@@ -31,6 +31,16 @@ const release = (extra: Record<string, unknown> = {}) => ({
 });
 
 describe('updateRelease', () => {
+  it('ignores the old release line after the version reset but still offers new patches', () => {
+    const old = release({ tag_name: 'v1.11.32', published_at: '2026-12-28T11:17:05Z' });
+    const current = release({ tag_name: 'v1.5.0', published_at: '2026-12-28T21:39:34Z' });
+    const patch = release({ tag_name: 'v1.5.1', published_at: '2026-12-29T00:00:00Z' });
+    expect(tagNamesVersion('v1.5.0', '1.5.0')).toBe(true);
+    expect(readRelease(old, '1.5.0', 'nsis', 'x64')).toBeNull();
+    expect(readReleases([old, current], '1.5.0', '', '', 'nsis', 'x64')).toBeNull();
+    expect(readReleases([old, current, patch], '1.5.0', '', '', 'nsis', 'x64')?.version).toBe('1.5.1');
+  });
+
   it('reads releases from the wavr repository only', () => {
     expect(RELEASES_API).toBe('https://api.github.com/repos/flamex111/wavr-desktop/releases?per_page=30');
   });

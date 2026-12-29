@@ -23,7 +23,7 @@ import {
   upsertPlayEvent,
   type PlayEvent,
 } from './listeningStats';
-import { sampleListening } from './recorder';
+const { sampleListening, startListeningRecorder } = await import('./recorder');
 
 function event(partial: Partial<PlayEvent>): PlayEvent {
   return {
@@ -159,4 +159,24 @@ describe('recorder sampling', () => {
 
     expect(loadPlayEvents().map((e) => e.videoId)).toEqual(['v1', 'v2']);
   });
+});
+
+it('records partial seconds on skip, pause and teardown without crediting idle time', () => {
+  vi.useFakeTimers();
+  const song = { videoId: 'first', title: 'First', artist: 'A', artworkUrl: null, durationSec: 180 };
+  player.setState({ nowPlaying: song, status: 'playing' });
+  const stop = startListeningRecorder();
+  try {
+    vi.advanceTimersByTime(2400);
+    player.setState({ nowPlaying: { ...song, videoId: 'second' } });
+    vi.advanceTimersByTime(3000);
+    player.setState({ status: 'paused' });
+    vi.advanceTimersByTime(20000);
+    player.setState({ status: 'playing' });
+    vi.advanceTimersByTime(1750);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+  expect(loadPlayEvents().map(e => [e.videoId, e.seconds])).toEqual([['first', 2.4], ['second', 4.75]]);
 });

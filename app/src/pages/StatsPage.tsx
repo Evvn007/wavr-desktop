@@ -10,6 +10,7 @@ import {
   clearPlayEvents,
   dayTotals,
   formatListening,
+  periodRange,
   REPLAY_PERIODS,
   summarize,
   usePlayEvents,
@@ -73,6 +74,10 @@ export default function StatsPage() {
   const allTime = useMemo(() => summarize(events, 'all', now), [events, now]);
   const today = useMemo(() => dayTotals(events, 0, now), [events, now]);
   const week = useMemo(() => summarize(events, 'week', now), [events, now]);
+  const recent = useMemo(() => {
+    const { from, to } = periodRange(period, now);
+    return events.filter(e => e.timestamp >= from && e.timestamp < to).slice(-20).reverse();
+  }, [events, period, now]);
   const periodLabel = REPLAY_PERIODS.find((p) => p.id === period)?.label ?? '';
 
   return (
@@ -218,6 +223,32 @@ export default function StatsPage() {
                   </ol>
                 </section>
               </div>
+            )}
+
+            {recent.length > 0 && (
+              <section className={`${panel} mt-5`} aria-label="Listening history">
+                <h3 className={sectionTitle}>Listening history</h3>
+                <p className={cardMeta}>Last 20 sessions in this period on this device</p>
+                <ol className="mt-3 max-h-96 overflow-y-auto overscroll-contain">
+                  {recent.map(entry => (
+                    <li key={entry.id} className={row}>
+                      <span className="size-10 flex-none overflow-hidden rounded-[8px]">
+                        <Artwork src={entry.artworkUrl} displayWidth={80} radius="8px" />
+                      </span>
+                      <span className={rowMain}>
+                        <span className={`block ${rowTitle}`}>{entry.title}</span>
+                        <span className={`block ${rowSub}`}>{entry.artist}</span>
+                      </span>
+                      <span className={rowMeta}>
+                        {formatListening(entry.seconds)}
+                        <time className="block text-xs text-tertiary" dateTime={new Date(entry.timestamp).toISOString()}>
+                          {new Date(entry.timestamp).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                        </time>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
             )}
 
             <div className="mt-8 flex items-center gap-3">

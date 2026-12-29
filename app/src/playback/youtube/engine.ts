@@ -458,6 +458,80 @@ export class YouTubeEngine {
     return player;
   }
 
+  // +2/+4 belong to the current deck, +3 to the other one. A Shaka
+  // PreloadManager must be consumed by the same Player that created it.
+  private readonly ahead = new Map<string, {
+    resolved: ResolvedPlayer;
+    manager: shaka.media.PreloadManager;
+    expiry: ReturnType<typeof setTimeout>;
+  }>();
+  private preparing = false;
+  private usingAhead = 0;
+  private createdAhead = 0;
+
+  private dropAhead(id: string): void {
+    const item = this.ahead.get(id);
+    if (!item) return;
+    this.ahead.delete(id);
+    clearTimeout(item.expiry);
+    void item.manager.destroy().catch(() => {});
+    this.collectAhead();
+  }
+
+  private collectAhead(): void {
+    // Shaka retains even destroyed manager references until this call.
+    if (!this.preparing && !this.usingAhead && !this.ahead.size && this.createdAhead) {
+      this.createdAhead = 0;
+      this.player?.destroyAllPreloads();
+    }
+  }
+
+  hasAhead(videoId: string): boolean {
+    return this.ahead.has(videoId);
+  }
+
+  retainAhead(ids: readonly string[]): void {
+    for (const id of this.ahead.keys()) {
+      if (!ids.includes(id)) this.dropAhead(id);
+    }
+  }
+
+  async prepareAhead(videoId: string, signal: AbortSignal): Promise<void> {
+    const player = this.player;
+    if (!player || signal.aborted || this.preparing || this.ahead.has(videoId) ||
+        this.ahead.size >= 2 || this.proxyMedia || this.adapter || this.isExclusiveActive()) return;
+    // Let the remaining item drain occasionally on endless radio queues.
+    if (this.createdAhead >= 12) return;
+    this.preparing = true;
+    let manager: shaka.media.PreloadManager | null = null;
+    const cancel = () => { void manager?.destroy().catch(() => {}); };
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      const signed = premiumRouteActive();
+      const yt = signed ? await getSignedInnertube() : (this.yt ??= await getInnertube());
+      if (signal.aborted) return;
+      const resolved = await resolvePlayer(yt, videoId, new Set<PlayerClientName>(), signed);
+      if (signal.aborted || !hasDirectAudio(resolved.info)) return;
+      const manifest = await this.directManifest(resolved, false);
+      if (signal.aborted || this.proxyMedia || this.adapter || player !== this.player) return;
+      manager = await player.preload(`data:application/dash+xml;base64,${btoa(manifest)}`, 0, 'application/dash+xml');
+      if (!manager) return;
+      this.createdAhead++;
+      if (signal.aborted) return;
+      await manager.waitForFinish();
+      if (signal.aborted || signed !== premiumRouteActive() || player !== this.player) return;
+      const expiry = setTimeout(() => this.dropAhead(videoId), 8 * 60_000);
+      this.ahead.set(videoId, { resolved, manager, expiry });
+      manager = null;
+      trackLog.d('queue DASH preload ready', videoId);
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      cancel();
+      this.preparing = false;
+      this.collectAhead();
+    }
+  }
+
   /** Pays the cold costs before the first tap (InnerTubeXResolver.warm): the session, the player script, BotGuard. */
   async warm(): Promise<void> {
     await warmYouTubePlayback();
@@ -551,19 +625,17 @@ export class YouTubeEngine {
       const lookup = meta && config.desktop && !youtubeOnly && !isVideo && !isPinned(videoId) ? this.lookUp(meta) : null;
       const exclusiveRequested = allowExclusive ? await isExclusiveAudioRequested() : false;
       this.checkCurrent(generation);
+      const direct = useAddons.getState().directSourceStream && !inParty;
       const fastColdStart = Boolean(coldStartPending && lookup && meta && !isVideo);
       let addonFailed = false;
       // Cold start and Bit-Perfect get the shorter wait, not none: zero
       // meant opus won every first track. A party never waits (sync), and
       // a preload's own longer preference still wins.
-      // Prefetch must not sit idle waiting for an addon before it even
-      // resolves YouTube: that serial wait is why a queued next track was
-      // still loading when the listener skipped to it. The lookup keeps
-      // running in parallel, wins below if it lands before the stream
-      // starts, and otherwise upgrades via the deferred second look.
-      const addonWaitMs = inParty || prefetch
+      const addonWaitMs = inParty
         ? 0
-        : fastColdStart || exclusiveRequested
+        : prefetch
+          ? Math.max(preferAddonWaitMs, direct ? 6_000 : LOSSLESS_WAIT_MS)
+          : fastColdStart || exclusiveRequested
             ? Math.max(preferAddonWaitMs, LOSSLESS_WAIT_MS)
             : FOREGROUND_ADDON_WAIT_MS;
       if (lookup && meta && addonWaitMs > 0) {
@@ -619,8 +691,12 @@ export class YouTubeEngine {
       };
       for (let attempt = 0; attempt < CLIENT_ATTEMPTS; attempt++) {
         let resolved: ResolvedPlayer;
+        const item = this.ahead.get(videoId);
+        const warm = attempt === 0 && !youtubeOnly && !isVideo && startSec === 0 &&
+          item?.resolved.signed === signed && item.resolved.yt === yt ? item : undefined;
+        if (item && !warm) this.dropAhead(videoId);
         try {
-          resolved = await timed('player request', videoId, () => resolvePlayer(yt, videoId, skip, signed));
+          resolved = warm?.resolved ?? await timed('player request', videoId, () => resolvePlayer(yt, videoId, skip, signed));
         } catch (error) {
           if (premiumRoute) {
             await leavePremiumRoute(describe(error));
@@ -656,7 +732,24 @@ export class YouTubeEngine {
           addonFailed = true;
         }
         try {
-          const track = await this.startStream(player, resolved, startSec, autoplay, generation);
+          if (warm) {
+            if (this.ahead.get(videoId) !== warm) {
+              attempt--;
+              continue;
+            }
+            this.ahead.delete(videoId);
+            clearTimeout(warm.expiry);
+            this.usingAhead++;
+            trackLog.d('queue DASH preload hit', videoId);
+          }
+          const track = await this.startStream(player, resolved, startSec, autoplay, generation, warm?.manager)
+            .finally(() => {
+              if (warm) {
+                void warm.manager.destroy().catch(() => {});
+                this.usingAhead--;
+                this.collectAhead();
+              }
+            });
           coldStartPending = false;
           trackLog.i(
             `playing via ${track.client}, ${track.format}, first audio after ${Math.round(performance.now() - started)}ms`,
@@ -681,6 +774,12 @@ export class YouTubeEngine {
           return track;
         } catch (error) {
           if (error instanceof SupersededError) throw error;
+          if (warm) {
+            this.checkCurrent(generation);
+            trackLog.d('queue DASH preload expired, retrying fresh', videoId);
+            attempt--;
+            continue;
+          }
           lastError = error;
           skip.add(resolved.client);
           excludeClient(videoId, resolved.client, `streaming failed: ${describe(error)}`, resolved.signed);
@@ -1413,6 +1512,7 @@ export class YouTubeEngine {
     startSec: number,
     autoplay: boolean,
     generation: number,
+    preload?: shaka.media.PreloadManager,
   ): Promise<LoadedTrack> {
     const { videoId, client, info, signed } = resolved;
     await this.clearExclusiveSessionAsync();
@@ -1429,12 +1529,12 @@ export class YouTubeEngine {
     this.audio.muted = !autoplay;
 
     const direct = hasDirectAudio(info);
-    const manifest = direct ? await this.directManifest(resolved) : await this.sabrManifest(player, resolved);
+    const manifest = preload ? '' : direct ? await this.directManifest(resolved) : await this.sabrManifest(player, resolved);
     this.checkCurrent(generation);
     const mode = direct ? 'direct' : 'SABR';
 
     await timed(`${client} ${mode} load`, videoId, () =>
-      player.load(`data:application/dash+xml;base64,${btoa(manifest)}`, startSec, 'application/dash+xml'),
+      player.load(preload ?? `data:application/dash+xml;base64,${btoa(manifest)}`, startSec, 'application/dash+xml'),
     );
     this.checkCurrent(generation);
     const selected = this.selectAudio(player);
@@ -1477,10 +1577,10 @@ export class YouTubeEngine {
    * YouTube.js deciphers each URL (signature and n parameter) with the player
    * script while rendering the manifest.
    */
-  private async directManifest({ videoId, client, info }: ResolvedPlayer): Promise<string> {
+  private async directManifest({ videoId, client, info }: ResolvedPlayer, register = true): Promise<string> {
     // The SABR adapter's dispose() unregisters Shaka's http(s) schemes
     // outright; put Shaka's own fetch plugin back before a plain load.
-    for (const scheme of ['http', 'https']) {
+    if (register) for (const scheme of ['http', 'https']) {
       shaka.net.NetworkingEngine.registerScheme(
         scheme,
         shaka.net.HttpFetchPlugin.parse,

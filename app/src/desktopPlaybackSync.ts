@@ -901,14 +901,44 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
     // does not re-stop it (and re-pause the hidden page) forever.
     let stoppedFor: string | null = null;
     const stopOnce = (videoId: string | null) => {
-      if (stoppedFor === videoId && videoId !== null) return;
-      stoppedFor = videoId;
-      mirror.track(null);
+      const status = usePlayer.getState().status;
+      const active = status === 'playing' || status === 'buffering' || status === 'loading';
+      const key = videoId ? `${videoId}:${active}` : 'idle';
+      if (stoppedFor === key) return;
+      stoppedFor = key;
+      mirror.track(videoId ? { uri: null, playing: active, positionMs: 0 } : null);
     };
     // Counterparts resolved here, so a later tick/status flip re-sends the
     // URI at once instead of looking it up again (the api cache also holds
     // it, but only behind an async call).
     const resolvedIds = new Map<string, string>();
+    let disposed = false;
+    let warmTimer: ReturnType<typeof setTimeout> | undefined;
+    let warmId: string | undefined;
+    const remember = (videoId: string, id: string) => {
+      resolvedIds.set(videoId, id);
+      if (resolvedIds.size > 200) resolvedIds.delete(resolvedIds.keys().next().value!);
+    };
+    // Only warm one queued song after playback settles. The shared resolver
+    // coalesces the request if the listener skips to it during lookup.
+    const warmNext = () => {
+      const s = usePlayer.getState();
+      const t = s.status === 'playing' && s.repeat !== 'one' ? s.queue[s.index + 1]?.track : null;
+      if (warmId === t?.videoId) return;
+      clearTimeout(warmTimer);
+      warmId = t?.videoId;
+      if (!t || !t.title || spotifyMirrorUri(t) || resolvedIds.has(t.videoId)) return;
+      warmTimer = setTimeout(() => {
+        void import('@/data/spotify/api').then(async ({ resolveSpotifyCounterpartId }) => {
+          if (disposed || warmId !== t.videoId) return;
+          const id = await resolveSpotifyCounterpartId({
+            videoId: t.videoId, title: t.title, artist: t.artists.map(a => a.name).join(', '),
+            durationSec: t.durationSec ?? null,
+          });
+          if (!disposed && id) remember(t.videoId, id);
+        }).catch(() => { /* The foreground lookup can retry. */ });
+      }, 1200);
+    };
     const pushTrack = () => {
       const s = usePlayer.getState();
       const np = s.nowPlaying;
@@ -923,24 +953,12 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
       const playing = s.status === 'playing' || s.status === 'buffering' || s.status === 'loading';
       const nextTrack = s.queue[s.index + 1]?.track ?? null;
       const nextUri = nextTrack
-        ? (spotifyMirrorUri({ videoId: nextTrack.videoId, spotifyId: nextTrack.spotifyId }, nextTrack) ?? null)
+        ? (spotifyMirrorUri(nextTrack) ?? (resolvedIds.has(nextTrack.videoId) ? `spotify:track:${resolvedIds.get(nextTrack.videoId)}` : null))
         : null;
       const rate = getAudio()?.playbackRate ?? 1;
       const repeatMode = s.repeat === 'all' ? 1 : s.repeat === 'one' ? 2 : 0;
-      const buildQueueSlice = (currentUri: string) => {
-        const start = Math.max(0, s.index - 25);
-        const end = Math.min(s.queue.length, s.index + 76);
-        const uris: string[] = [];
-        let queueIndex = -1;
-        for (let i = start; i < end; i++) {
-          const t = s.queue[i]?.track;
-          const u = i === s.index ? currentUri : t ? spotifyMirrorUri({ videoId: t.videoId, spotifyId: t.spotifyId }, t) : null;
-          if (!u) continue;
-          if (i === s.index) queueIndex = uris.length;
-          uris.push(u);
-        }
-        return queueIndex >= 0 && uris.length > 1 ? { queueUris: uris, queueIndex } : {};
-      };
+      // Wavr owns sequencing. Sending a partial list lets Spotify shuffle
+      // or advance to a different track while a local-only song is playing.
       const uri =
         spotifyMirrorUri(np, s.queue[s.index]?.track) ??
         (resolvedIds.has(np.videoId) ? `spotify:track:${resolvedIds.get(np.videoId)}` : null);
@@ -949,7 +967,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         mirror.track({
           uri,
           playing,
-          positionMs: positionMs(),
+          positionMs: s.status === 'loading' ? 0 : positionMs(),
           title: np.title || undefined,
           artist: np.artist || undefined,
           durationMs: np.durationSec > 0 ? Math.round(np.durationSec * 1000) : undefined,
@@ -957,7 +975,6 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
           rate,
           shuffle: s.shuffle,
           repeat: repeatMode,
-          ...buildQueueSlice(uri),
         });
         return;
       }
@@ -987,42 +1004,15 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         )
         .then((id) => {
           resolving.delete(np.videoId);
-          if (id) resolvedIds.set(np.videoId, id);
+          if (disposed) return;
           const cur = usePlayer.getState();
           if (cur.nowPlaying?.videoId !== np.videoId) return;
-          if (id) {
-            stoppedFor = null;
-            const curUri = `spotify:track:${id}`;
-            const curNext = cur.queue[cur.index + 1]?.track ?? null;
-            const start = Math.max(0, cur.index - 25);
-            const end = Math.min(cur.queue.length, cur.index + 76);
-            const uris: string[] = [];
-            let queueIndex = -1;
-            for (let i = start; i < end; i++) {
-              const t = cur.queue[i]?.track;
-              const u = i === cur.index ? curUri : t ? spotifyMirrorUri({ videoId: t.videoId, spotifyId: t.spotifyId }, t) : null;
-              if (!u) continue;
-              if (i === cur.index) queueIndex = uris.length;
-              uris.push(u);
-            }
-            mirror.track({
-              uri: curUri,
-              playing: cur.status === 'playing' || cur.status === 'buffering' || cur.status === 'loading',
-              positionMs: positionMs(),
-              title: np.title || undefined,
-              artist: np.artist || undefined,
-              durationMs: np.durationSec > 0 ? Math.round(np.durationSec * 1000) : undefined,
-              nextUri: curNext
-                ? (spotifyMirrorUri({ videoId: curNext.videoId, spotifyId: curNext.spotifyId }, curNext) ?? null)
-                : null,
-              rate: getAudio()?.playbackRate ?? 1,
-              shuffle: cur.shuffle,
-              repeat: cur.repeat === 'all' ? 1 : cur.repeat === 'one' ? 2 : 0,
-              ...(queueIndex >= 0 && uris.length > 1 ? { queueUris: uris, queueIndex } : {}),
-            });
-          } else {
-            stopOnce(np.videoId);
-          }
+          // A direct catalogue match may have arrived during the lookup.
+          // Never replace or stop it with an older search response.
+          if (spotifyMirrorUri(cur.nowPlaying, cur.queue[cur.index]?.track)) return;
+          if (!id) return stopOnce(np.videoId);
+          remember(np.videoId, id);
+          pushTrack();
         })
         .catch((error: unknown) => {
           resolving.delete(np.videoId);
@@ -1031,7 +1021,9 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         });
     };
     pushTrack();
+    warmNext();
     const unsubPlayer = usePlayer.subscribe((s, prev) => {
+      if (s.queue !== prev.queue || s.index !== prev.index || s.status !== prev.status || s.repeat !== prev.repeat) warmNext();
       const trackChanged = s.nowPlaying?.videoId !== prev.nowPlaying?.videoId || s.index !== prev.index;
       // The Spotify id can land after the track does (a Spotify row matched
       // to YouTube, a hint replaced by the loaded track): that arrival is
@@ -1065,6 +1057,8 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
       if (status === 'playing' || status === 'buffering') pushTrack();
     }, SAVE_INTERVAL_MS);
     return () => {
+      disposed = true;
+      clearTimeout(warmTimer);
       unsubPlayer();
       unsubSeek();
       clearInterval(timer);

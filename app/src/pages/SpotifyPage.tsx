@@ -33,7 +33,7 @@ function CatalogueToggles() {
           setMirror(s.enabled);
           setStatus(
             s.status === 'counting'
-              ? 'Counting this play on Spotify.'
+              ? s.progressObserved ? 'Spotify playback is advancing. Stream credit is unconfirmed.' : 'Spotify reports playback. Waiting for progress.'
               : s.status === 'needs-login'
                 ? 'Sign in to Spotify first.'
                 : s.status === 'error'

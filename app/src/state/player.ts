@@ -457,6 +457,8 @@ export function setSleepGain(gain: number): void {
 
 export function setStopAfterTrack(callback: (() => void) | null): void {
   stopAfterTrack = callback;
+  syncNextPrefetch();
+  scheduleQueueWarmup();
 }
 
 /** The sleep timer running out: playback pauses where it is. */
@@ -520,7 +522,8 @@ function animateSkipGain(to: number, durationMs: number, token: number, onDone?:
   skipFadeFrame = requestAnimationFrame(step);
 }
 
-function runSmoothSkip(switchTrack: () => void, pauseOld = true) {
+function runSmoothSkip(switchTrack: () => void, pauseOld = true, ready = false) {
+  const previousDeck = usePlayer.getState().deck;
   const { status, muted, volume, nowPlaying } = usePlayer.getState();
   const oldVideoId = nowPlaying?.videoId ?? null;
   const front = decks?.[active];
@@ -540,7 +543,7 @@ function runSmoothSkip(switchTrack: () => void, pauseOld = true) {
   }
   cancelSkipFade();
   const token = skipToken;
-  animateSkipGain(0, 175, token, () => {
+  animateSkipGain(0, ready ? 24 : 175, token, () => {
     if (token !== skipToken) return;
     // Pause the outgoing deck immediately once silent so it can never bleed
     // back in while the next track resolves (e.g. 1.5s–3s addon/YT lookup).
@@ -551,7 +554,6 @@ function runSmoothSkip(switchTrack: () => void, pauseOld = true) {
         }
       }
     }
-    switchTrack();
     let started = false;
     const startFadeIn = () => {
       if (started || token !== skipToken) return;
@@ -560,7 +562,7 @@ function runSmoothSkip(switchTrack: () => void, pauseOld = true) {
         skipUnsub();
         skipUnsub = null;
       }
-      animateSkipGain(1, 290, token);
+      animateSkipGain(1, ready ? 65 : 290, token);
     };
     const timer = window.setTimeout(() => {
       const cur = usePlayer.getState();
@@ -574,7 +576,7 @@ function runSmoothSkip(switchTrack: () => void, pauseOld = true) {
         window.clearTimeout(timer);
         return;
       }
-      const switched = s.nowPlaying?.videoId !== oldVideoId;
+      const switched = s.deck !== previousDeck || s.nowPlaying?.videoId !== oldVideoId;
       if (s.status === 'playing' && (!pauseOld || switched)) {
         window.clearTimeout(timer);
         startFadeIn();
@@ -590,6 +592,8 @@ function runSmoothSkip(switchTrack: () => void, pauseOld = true) {
       window.clearTimeout(timer);
       prevUnsub();
     };
+    // A ready deck publishes playing synchronously. Subscribe before switching.
+    switchTrack();
   });
 }
 
@@ -1309,9 +1313,10 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     const r = remote();
     if (r) return r.next();
     cancelCrossfade();
+    const requestedAt = performance.now();
     runSmoothSkip(() => {
-      void advance(false).then(intent);
-    });
+      void advance(false, true, requestedAt).then(intent);
+    }, true, nextPrefetch?.ready);
   },
 
   previous() {
@@ -1768,7 +1773,7 @@ function planNext(auto: boolean): NextPlan | null {
   return null;
 }
 
-async function advance(auto: boolean, autoplay = true): Promise<void> {
+async function advance(auto: boolean, autoplay = true, requestedAt = performance.now()): Promise<void> {
   if (remote()) return;
   const advToken = loadToken;
   let plan = planNext(auto);
@@ -1808,7 +1813,7 @@ async function advance(auto: boolean, autoplay = true): Promise<void> {
     }
     return;
   }
-  if (autoplay && (await tryPromoteNextPrefetch(plan))) return;
+  if (autoplay && (await tryPromoteNextPrefetch(plan, requestedAt))) return;
   usePlayer.setState({ queue: plan.queue });
   await startAt(plan.index, { auto, autoplay });
 }
@@ -1825,32 +1830,53 @@ function afterTrackStarted() {
   }
   void refillAutoplay();
   if (extensionReady() && decks?.[0]) void decks[0].engine.warm().catch(() => {});
-  warmNextAddonSearch();
   scheduleNextPrefetch();
+  scheduleQueueWarmup();
 }
 
-let warmGeneration = 0;
-/**
- * Resolve the next 5 queue tracks ahead while the current one plays, one at
- * a time so current playback bandwidth is never starved. A queue, shuffle,
- * repeat or index change bumps the generation and stale warming stops.
- * The very next track is also pre-buffered on the spare deck.
- */
-function warmNextAddonSearch() {
+let queueWarmup: AbortController | null = null;
+let warmTimer: number | undefined;
+let mediaWork = Promise.resolve();
+
+function scheduleQueueWarmup() {
+  queueWarmup?.abort();
+  window.clearTimeout(warmTimer);
   const { queue, index, repeat, status } = usePlayer.getState();
-  const upcoming = pickUpcomingEntries(queue, index, repeat)
-    .map((e) => e.track)
-    .filter((t) => t.title && !t.videoId.startsWith('disk:'));
-  if (!upcoming.length || status !== 'playing') return;
-  const generation = ++warmGeneration;
-  void import('@/addons/resolve').then(async ({ warmAddonStream }) => {
-    for (const track of upcoming) {
-      if (generation !== warmGeneration) return;
-      await warmAddonStream(metaOf(track)).catch(() => {});
-      // Breather between tracks: warming must never fight the playing stream.
-      await new Promise((r) => setTimeout(r, 600));
-    }
-  });
+  if (!decks) return;
+  // Keep completed managers across the short loading state of a deck swap.
+  if (status === 'loading' || status === 'buffering') return;
+  const upcoming = status === 'playing' && !stopAfterTrack && !remote()
+    ? pickUpcomingEntries(queue, index, repeat)
+    : [];
+  const work = upcoming.map(({ track }, i) => ({ track, deck: decks![(active + i + 1) % 2]! }));
+  for (const deck of decks) {
+    deck.engine.retainAhead(work.filter((item) => item.deck === deck).map(({ track }) => track.videoId));
+  }
+  if (!work.length) return;
+  const controller = new AbortController();
+  queueWarmup = controller;
+  const { signal } = controller;
+  warmTimer = window.setTimeout(() => {
+    void import('@/addons/resolve').then(async ({ warmAddonStream }) => {
+      for (const { track } of work) {
+        if (signal.aborted) return;
+        if (!track.title || track.videoId.startsWith('disk:')) continue;
+        await warmAddonStream(metaOf(track), signal).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+    }).catch(() => {});
+    // Never compete with the immediate spare-deck load. Serialize even
+    // across rapid queue changes while an uncancellable resolver finishes.
+    mediaWork = mediaWork.then(async () => {
+      if (signal.aborted || !extensionReady()) return;
+      await nextPrefetch?.promise;
+      for (const { track, deck } of work.slice(1)) {
+        if (signal.aborted || usePlayer.getState().status !== 'playing') return;
+        if (track.video || /^(disk|src|spotify):/.test(track.videoId) || hasLocalDownload(track.videoId)) continue;
+        await deck.engine.prepareAhead(track.videoId, signal).catch(() => {});
+      }
+    }).catch(() => {});
+  }, PREFETCH_GRACE_MS + 200);
 }
 
 function clearPrefetchTimer() {
@@ -1891,7 +1917,7 @@ function scheduleNextPrefetch() {
   nextPrefetchTimer = window.setTimeout(() => {
     nextPrefetchTimer = null;
     void runNextPrefetch();
-  }, PREFETCH_GRACE_MS);
+  }, decks[1 - active]!.engine.hasAhead(target.entry.track.videoId) ? 0 : PREFETCH_GRACE_MS);
 }
 
 async function runNextPrefetch(): Promise<void> {
@@ -1927,9 +1953,11 @@ async function runNextPrefetch(): Promise<void> {
       isVideo: entry.track.video === true,
     })
     .then((track) => {
-      if (!nextPrefetch || nextPrefetch.token !== pToken || decks?.[1 - active] !== back) return null;
-      nextPrefetch.ready = true;
-      nextPrefetch.track = track;
+      // Promotion or a crossfade may already own this job. Only cancellation
+      // or replacing the spare deck invalidates the actual load.
+      if (nextPrefetchToken !== pToken || decks?.[1 - active] !== back) return null;
+      job.ready = true;
+      job.track = track;
       trackLog.d('prefetched next track ready', videoId);
       return track;
     })
@@ -1941,7 +1969,8 @@ async function runNextPrefetch(): Promise<void> {
       return null;
     });
 
-  nextPrefetch = { token: pToken, videoId, ready: false, track: null, promise };
+  const job: NextPrefetch = { token: pToken, videoId, ready: false, track: null, promise };
+  nextPrefetch = job;
 }
 
 function syncNextPrefetch() {
@@ -1969,19 +1998,23 @@ usePlayer.subscribe((state, prev) => {
     state.automix !== prev.automix ||
     state.preferMusicOnly !== prev.preferMusicOnly
   ) {
-    warmGeneration++;
     syncNextPrefetch();
-    if (state.status === 'playing') warmNextAddonSearch();
+    scheduleQueueWarmup();
   }
 });
 
-async function tryPromoteNextPrefetch(plan: { kind: 'index'; queue: QueueEntry[]; index: number }): Promise<boolean> {
+async function tryPromoteNextPrefetch(plan: { kind: 'index'; queue: QueueEntry[]; index: number }, requestedAt: number): Promise<boolean> {
   restoredTrackActive = false;
   if (!decks || fade || graph?.dj.mixing || mixLoaded) return false;
   const entry = plan.queue[plan.index];
   if (!entry || !nextPrefetch || nextPrefetch.videoId !== entry.track.videoId) return false;
 
   const job = nextPrefetch;
+  const wasReady = job.ready;
+  // Claim before publishing the new index. Otherwise syncNextPrefetch
+  // interprets this in-flight job as belonging to the previous queue.
+  nextPrefetch = null;
+  clearPrefetchTimer();
   const token = ++loadToken;
   if (!job.ready) {
     usePlayer.setState({
@@ -1994,12 +2027,14 @@ async function tryPromoteNextPrefetch(plan: { kind: 'index'; queue: QueueEntry[]
     updateMediaSession(usePlayer.getState().nowPlaying);
     const loaded = await job.promise;
     if (token !== loadToken) return true;
-    if (!loaded || !decks || nextPrefetch !== job || !job.ready || !job.track) return false;
+    const current = usePlayer.getState();
+    if (current.queue[current.index]?.track.videoId !== job.videoId) return true;
+    plan.queue = current.queue;
+    plan.index = current.index;
+    if (!loaded || !decks || job.token !== nextPrefetchToken || !job.ready || !job.track) return false;
   }
 
   if (!job.track || !decks) return false;
-  nextPrefetch = null;
-  clearPrefetchTimer();
   const front = decks[active]!;
   const back = decks[1 - active]!;
   if (back.audio.currentTime > 0.05) back.audio.currentTime = 0;
@@ -2008,7 +2043,11 @@ async function tryPromoteNextPrefetch(plan: { kind: 'index'; queue: QueueEntry[]
   back.gain = 1;
   applyVolumes();
   if (!partyHooks?.shouldDeferPlay()) {
-    void playDeckAudio(back.audio).catch((e: unknown) => trackLog.w(`play() refused: ${String(e)}`, entry.track.videoId));
+    void playDeckAudio(back.audio).then(() => {
+      if (token !== loadToken) return;
+      const ms = Math.round(performance.now() - requestedAt);
+      trackLog.d(`TIMING next to play() resolved: ${ms}ms (prefetch ${wasReady ? 'ready' : 'pending'})`, job.videoId);
+    }).catch((e: unknown) => trackLog.w(`play() refused: ${String(e)}`, entry.track.videoId));
   }
   back.engine.promotePrefetched();
   usePlayer.setState((s) => ({ queue: plan.queue, index: plan.index, deck: s.deck + 1, status: 'playing', error: null }));

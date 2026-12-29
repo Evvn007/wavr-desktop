@@ -270,21 +270,15 @@ function SpotifyResults({ query, full }: { query: string; full: boolean }) {
   const search = useSpotifySearch(query, !full);
   const rows = useSpotifyTrackRows(`search:${query}`, search.data?.tracks, 3);
   // A deliberate submit should retry previously failed rows, even for identical text.
+  const playMatched = (matched: typeof rows.rows, at: number) => {
+    const playable = matched.filter(t => !t.unavailable);
+    const index = playable.indexOf(matched[at]!);
+    if (index >= 0) playList(playable, index, { source: { title: `Spotify: ${query}`, type: 'search' } });
+  };
   const retryRows = rows.retry;
   useEffect(() => {
     if (full && !search.isPlaceholderData) retryRows();
   }, [full, retryRows, search.isPlaceholderData]);
-  // Coming back to the window re-matches rows that settled missing
-  // while YouTube search was busy.
-  useEffect(() => {
-    const onVisible = () => { if (!document.hidden) rows.retry(); };
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onVisible);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onVisible);
-    };
-  }, [rows.retry]);
   if (search.isError && !search.data)
     return isBusySearchError(search.error) ? (
       <BusyRetry onRetry={() => void search.refetch()} />
@@ -312,14 +306,8 @@ function SpotifyResults({ query, full }: { query: string; full: boolean }) {
               tracks={rows.rows}
               variant="playlist"
               source={{ title: `Spotify: ${query}`, type: 'search' }}
-              onUnavailablePlay={(_track, index) =>
-                rows.requestPlay(index, (matched, at) => {
-                  const playable = matched.filter((t) => !t.unavailable);
-                  playList(playable, Math.max(0, playable.indexOf(matched[at]!)), {
-                    source: { title: `Spotify: ${query}`, type: 'search' },
-                  });
-                })
-              }
+              onPlayTrack={(_track, index) => rows.requestPlay(index, playMatched)}
+              onUnavailablePlay={(_track, index) => rows.requestPlay(index, playMatched)}
             />
           </div>
         </section>

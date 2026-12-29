@@ -68,6 +68,7 @@ export function sampleListening(now = Date.now()): void {
     session.lastPlayheadSec !== null &&
     playheadSec !== null &&
     session.event.durationSec > 0 &&
+    session.lastPlayheadSec > playheadSec + 2 &&
     session.lastPlayheadSec >= session.event.durationSec - 10 &&
     playheadSec < 10;
 
@@ -91,30 +92,43 @@ export function sampleListening(now = Date.now()): void {
     session.lastSampleAt = now; // resumed: anchor, don't credit the pause
     return;
   }
-  const step = Math.min(MAX_STEP_SEC, Math.max(0, (now - session.lastSampleAt) / 1000));
-  session.lastSampleAt = now;
+  credit(session, now);
+}
+
+// Settle the final partial interval before the player changes state. Only
+// a session with an active clock can contribute time.
+function credit(current: Session, now: number): void {
+  if (current.lastSampleAt === null) return;
+  const step = Math.min(MAX_STEP_SEC, Math.max(0, (now - current.lastSampleAt) / 1000));
+  current.lastSampleAt = now;
   if (step <= 0) return;
 
-  session.event.seconds += step;
-  if (session.event.plays === 0 && session.event.seconds >= playThresholdSec(session.event.durationSec)) {
-    session.event.plays = 1;
+  current.event.seconds += step;
+  if (current.event.plays === 0 && current.event.seconds >= playThresholdSec(current.event.durationSec)) {
+    current.event.plays = 1;
   }
-  upsertPlayEvent({ ...session.event });
+  upsertPlayEvent({ ...current.event });
 }
 
 /** Starts recording; returns a stop function. Safe to call once from AppShell. */
 export function startListeningRecorder(): () => void {
+  sampleListening();
   const timer = window.setInterval(() => sampleListening(), SAMPLE_MS);
   // React promptly to track/status changes instead of waiting out the timer:
   // anchors a new track (or stops the clock on pause) within the same tick.
   const unsubscribe = usePlayer.subscribe((state, prev) => {
     if (state.nowPlaying?.videoId !== prev.nowPlaying?.videoId || state.status !== prev.status) {
-      sampleListening();
+      const now = Date.now();
+      if (prev.status === 'playing' && session && session.event.videoId === prev.nowPlaying?.videoId) {
+        credit(session, now);
+      }
+      sampleListening(now);
     }
   });
   const flush = () => sampleListening();
   window.addEventListener('beforeunload', flush);
   return () => {
+    flush();
     window.clearInterval(timer);
     unsubscribe();
     window.removeEventListener('beforeunload', flush);

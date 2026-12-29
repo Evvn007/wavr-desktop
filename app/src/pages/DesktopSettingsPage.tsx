@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { flashSettingApplied } from '@/components/SettingFeedback';
 import { PageHeader } from '@/components/PageHeader';
 import { desktop, useDesktopSettings, useSetDesktopSettings, type SpotifyCatchupSnapshot } from '@/desktop';
+import { usePlayer } from '@/state/player';
 import { useLyricsSettings } from '@/lyrics/settings';
 import { Toggle } from './IntegrationSettings';
 import { settingsUi } from './settingsStyles';
@@ -15,15 +16,18 @@ export default function DesktopSettingsPage() {
   const setOverlayShadow = useLyricsSettings((s) => s.setOverlayShadow);
   const mac = desktop?.platform === 'darwin';
   const [mirror, setMirror] = useState<boolean | null>(null);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const playing = usePlayer(s => s.status === 'playing');
   const [mirrorStatus, setMirrorStatus] = useState<string>('');
   useEffect(() => {
     const read = () =>
       void desktop?.spotifyMirror?.state().then((s) => {
         if (!s) return;
         setMirror(s.enabled);
+        setFailedUri(s.enabled && s.status === 'error' && s.uri && /^spotify:track:[a-zA-Z0-9]{22}$/.test(s.uri) ? s.uri : null);
         setMirrorStatus(
           s.status === 'counting'
-            ? 'Counting now — the hidden Spotify player is playing this song.'
+            ? s.progressObserved ? 'Spotify playback is advancing. Stream credit is unconfirmed.' : 'Spotify reports playback. Waiting for progress.'
             : s.status === 'needs-login'
               ? 'Not counting: sign in to Spotify in wavr first.'
               : s.status === 'error'
@@ -131,11 +135,24 @@ export default function DesktopSettingsPage() {
           <section className={settingsUi.group}>
             <Toggle
               label="Spotify Background Player"
-              detail={`Plays the same song muted in a hidden Spotify web player, so Spotify counts your listening. Appears in Spotify Connect as Web Player (Chrome). This is the counting switch: the Discord card choice never turns it off. ${mirrorStatus}`}
+              detail={`Syncs the current track with a muted Spotify Web Player. Spotify controls playback permission and listening history. Wavr saves its own listening time in Stats / Replay. ${mirrorStatus}`}
               icon={<Monitor size={18} />}
               checked={mirror ?? true}
               onChange={(on) => { setMirror(on); void desktop?.spotifyMirror?.setEnabled(on); }}
             />
+            {mirror && failedUri && desktop.openExternal && (
+              <div className={settingsUi.row}>
+                <button type="button" className={settingsUi.inlineButton} onClick={async () => {
+                  const current = await desktop?.spotifyMirror?.state().catch(() => null);
+                  if (!current?.enabled || current.status !== 'error' || current.uri !== failedUri) return;
+                  const player = usePlayer.getState();
+                  if (player.status === 'playing') player.togglePlay();
+                  desktop?.openExternal?.(`https://open.spotify.com/track/${failedUri.slice('spotify:track:'.length)}`);
+                }}>
+                  {playing ? 'Pause Wavr and open in Spotify' : 'Open in Spotify'}
+                </button>
+              </div>
+            )}
           </section>
         )}
         {desktop?.spotifyCatchup && <SpotifyCatchupSection />}
@@ -185,7 +202,7 @@ function SpotifyCatchupSection() {
                 : ' · Plays Spotify misses show up here'}
           </span>
         </div>
-        {pending.length > 0 && !snap?.running && (
+        {pending.length > 0 && snap?.enabled && !snap.running && (
           <button className={settingsUi.inlineButton} onClick={() => apply(api.now())}>
             Catch up now
           </button>
@@ -216,9 +233,9 @@ function SpotifyCatchupSection() {
       ))}
       <Toggle
         label="Spotify Catchup"
-        detail="Plays the background player misses are kept and sent later, for as long as you listened. Never twice."
+        detail="Keep missed songs in a queue. Playback only starts when you choose Catch up now while Wavr is idle."
         icon={<Monitor size={18} />}
-        checked={snap?.enabled ?? true}
+        checked={snap?.enabled ?? false}
         onChange={(on) => apply(api.setEnabled(on))}
       />
       <Toggle

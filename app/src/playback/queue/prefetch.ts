@@ -4,10 +4,11 @@ import type { QueueEntry } from './timeline';
 export const PREFETCH_GRACE_MS = 400;
 
 /** How many upcoming queue tracks are resolved ahead while the current one plays. */
-export const PREFETCH_AHEAD = 5;
+export const PREFETCH_AHEAD = 4;
 
 /** The next [PREFETCH_AHEAD] queue entries after [index], wrapping only on repeat-all. */
 export function pickUpcomingEntries(queue: QueueEntry[], index: number, repeat: string): QueueEntry[] {
+  if (repeat === 'one' || !queue[index]) return [];
   const out: QueueEntry[] = [];
   for (let step = 1; step <= PREFETCH_AHEAD && queue.length > 1; step++) {
     let at = index + step;

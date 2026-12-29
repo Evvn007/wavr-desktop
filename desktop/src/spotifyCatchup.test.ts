@@ -54,8 +54,8 @@ describe('CatchupRules port (Spotishit)', () => {
     ]);
   });
 
-  it('catchup defaults on when unset; only an explicit off is off', () => {
-    expect(catchupEnabledFromConfig(undefined)).toBe(true);
+  it('catchup requires explicit opt-in', () => {
+    expect(catchupEnabledFromConfig(undefined)).toBe(false);
     expect(catchupEnabledFromConfig(true)).toBe(true);
     expect(catchupEnabledFromConfig(false)).toBe(false);
   });

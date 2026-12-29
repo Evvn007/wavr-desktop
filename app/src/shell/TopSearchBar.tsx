@@ -184,6 +184,7 @@ export function TopSearchBar() {
         )}
         {showList && (
           <ul
+            data-suggestions=""
             role="listbox"
             aria-label="Search suggestions"
             className="absolute top-[calc(100%+6px)] left-0 z-(--z-contextual-menus) w-full overflow-hidden rounded-[14px] border border-white/14 bg-(--wavr-glass-background) py-1.5 shadow-[0_18px_50px_rgb(0_0_0/0.45)] [backdrop-filter:saturate(1.9)_blur(var(--wavr-glass-blur))]"

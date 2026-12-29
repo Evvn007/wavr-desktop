@@ -13,7 +13,7 @@ vi.mock('./configStore', () => ({
   configSet: () => {},
 }));
 
-const { aheadOfLocal, buildMirrorList, consoleMessageText, drmRetryDue, isLanded, isSpotifyCardActive, landWaitExpired, licenceRefused, mayControl, mirrorEnabledFromConfig, notLandedReason, NO_WIDEVINE_REASON, pagePositionAt, pageStateStale, parseSpotifyTrackUri, PAUSE_SCRIPT, playsOnAfterStop, rateLimitRetryMs, reassertBudget, refusedRetryMs, restarted, RESUME_SCRIPT, shouldAlign, startRefusalReason, stopsAtEnd, stopsBeforeStart, trackIdOfUri, untilStop, wentOnByItself, yieldedRetryDue } =
+const { observedProgress, currentLicenceRequest, shouldPauseStray, aheadOfLocal, buildMirrorList, consoleMessageText, drmRetryDue, isLanded, isSpotifyCardActive, landWaitExpired, licenceRefused, mayControl, mirrorEnabledFromConfig, notLandedReason, NO_WIDEVINE_REASON, pagePositionAt, pageStateStale, parseSpotifyTrackUri, PAUSE_SCRIPT, playsOnAfterStop, rateLimitRetryMs, reassertBudget, refusedRetryMs, restarted, RESUME_SCRIPT, shouldAlign, startRefusalReason, stopsAtEnd, stopsBeforeStart, trackIdOfUri, untilStop, wentOnByItself, yieldedRetryDue } =
   await import('./spotifyPlayMirror');
 const { PLAY_COUNT_CONSOLE_PREFIX, spotifyPlayMirrorPageScript } = await import('./spotifyPlayMirrorPage');
 
@@ -444,3 +444,35 @@ describe('Spotishit PlayCountRules parity', () => {
 });
 
 
+
+it('only pauses stray playback on the active Wavr device', () => {
+  const state = { uri: 'spotify:track:wrong', active: true, paused: false, ad: false };
+  expect(shouldPauseStray(state, URI, true, false)).toBe(true);
+  expect(shouldPauseStray(state, null, true, false)).toBe(true);
+  expect(shouldPauseStray(state, state.uri, true, false)).toBe(false);
+  expect(shouldPauseStray(state, state.uri, true, true)).toBe(true);
+  expect(shouldPauseStray(state, null, false, false)).toBe(false);
+  for (const change of [{ active: false }, { active: null }, { paused: true }, { ad: true }]) {
+    expect(shouldPauseStray({ ...state, ...change }, URI, true, true)).toBe(false);
+  }
+});
+
+it('attributes a licence status to the selection active at request time', () => {
+  expect(currentLicenceRequest(100, 101)).toBe(false);
+  expect(currentLicenceRequest(105, 101)).toBe(true);
+  expect(currentLicenceRequest(101, 101)).toBe(true);
+  expect(currentLicenceRequest(undefined, 101)).toBe(false);
+  expect(currentLicenceRequest(101, 0)).toBe(false);
+});
+
+it('requires observed, active, advancing samples for the selected song', () => {
+  const a = { uri: URI, active: true, paused: false, ad: false, buffering: false,
+    positionMs: 1000, timestampMs: 1000, durationMs: 180000 };
+  const b = { ...a, positionMs: 4000, timestampMs: 4000 };
+  expect(observedProgress(a, b, URI)).toBe(true);
+  expect(observedProgress(null, b, URI)).toBe(false);
+  for (const patch of [{ active: null }, { active: false }, { ad: true }, { paused: true },
+    { buffering: true }, { uri: null }, { positionMs: 1000 }, { positionMs: 60000 }]) {
+    expect(observedProgress(a, { ...b, ...patch }, URI)).toBe(false);
+  }
+});

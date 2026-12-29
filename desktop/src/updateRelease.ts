@@ -134,10 +134,8 @@ export function tagVersion(tag: string): number[] | null {
  * The app/package version a semver release tag installs, or null when [tag]
  * is not a semver tag. Desktop release tags count `1.1.0`, `1.1.1`, ... while
  * the app version they ship counts `1.11.0`, `1.11.1`, ... (the installer
- * filename carries the app version), so a single-digit minor is aligned by
- * +10: `v1.1.1` -> `1.11.1`, `v1.2.0` -> `1.12.0`. A minor of 10+ is already
- * in app-version numbers (`v1.11.1`, `v1.12`) and is taken as-is, so either
- * scheme compares correctly against `app.getVersion()`.
+ * filename carries the app version). Only legacy 1.0 through 1.4 tags
+ * need this offset. Starting at v1.5.0 the tag is the package version.
  */
 export function releaseVersion(tag: string): string | null {
   const m = tag.trim().match(/^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$/i);
@@ -145,8 +143,17 @@ export function releaseVersion(tag: string): string | null {
   const major = Number.parseInt(m[1]!, 10);
   const minor = Number.parseInt(m[2]!, 10);
   const patch = m[3] ? Number.parseInt(m[3], 10) : 0;
-  const alignedMinor = minor < 10 ? minor + 10 : minor;
+  const alignedMinor = major === 1 && minor < 5 ? minor + 10 : minor;
   return `${major}.${alignedMinor}.${patch}${m[4] ? `-${m[4]}` : ''}`;
+}
+
+// v1.5.0 reset the package numbering after v1.11.32. Older releases
+// can outrank the new line numerically, even when the app is up to date.
+const RESET_AT = Date.parse('2026-12-28T21:39:34Z');
+function predatesReset(release: Record<string, unknown>, current: string): boolean {
+  const [major, minor] = parseVersion(current).parts;
+  return major === 1 && minor !== undefined && minor >= 5 && minor < 11 &&
+    typeof release.published_at === 'string' && Date.parse(release.published_at) < RESET_AT;
 }
 
 /**
@@ -173,7 +180,7 @@ export function tagNamesVersion(tag: string, version: string): boolean {
 export function readRelease(release: unknown, currentVersion: string, kind: InstallKind, arch: string): AvailableUpdate | null {
   if (!release || typeof release !== 'object') return null;
   const r = release as Record<string, unknown>;
-  if (r.draft === true) return null;
+  if (r.draft === true || predatesReset(r, currentVersion)) return null;
   if (typeof r.tag_name !== 'string' || typeof r.html_url !== 'string') return null;
   const version = releaseVersion(r.tag_name);
   if (!version || !isNewer(version, currentVersion)) return null;
@@ -226,7 +233,7 @@ export function readReleases(
   for (const raw of releases) {
     if (!raw || typeof raw !== 'object') continue;
     const r = raw as Record<string, unknown>;
-    if (r.draft === true || typeof r.tag_name !== 'string' || typeof r.html_url !== 'string') continue;
+    if (r.draft === true || predatesReset(r, currentVersion) || typeof r.tag_name !== 'string' || typeof r.html_url !== 'string') continue;
     const published = typeof r.published_at === 'string' ? Date.parse(r.published_at) : NaN;
     const build = desktopBuildNumber(r.tag_name);
     if (build !== null) {

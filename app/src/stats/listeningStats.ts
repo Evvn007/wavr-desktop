@@ -102,7 +102,13 @@ function persist(events: PlayEvent[]): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cache));
   } catch {
-    // Quota/private mode: keep the in-memory copy; stats just won't survive a restart.
+    // Artwork can include embedded images. Preserve history and seconds
+    // before giving up on a quota-limited store.
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(cache, (key, value) => key === 'artworkUrl' ? null : value));
+    } catch {
+      // Private or full storage: the current session is still available.
+    }
   }
   for (const listener of listeners) listener();
 }

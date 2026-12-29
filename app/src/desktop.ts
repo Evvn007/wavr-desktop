@@ -406,6 +406,8 @@ export interface SpotifyMirrorSnapshot {
   starts?: number;
   pageUri?: string | null;
   pagePaused?: boolean | null;
+  pageBuffering?: boolean | null;
+  progressObserved?: boolean;
   pageActive?: boolean | null;
 }
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { resumeSession } from '@/party/listenTogether';
 import { startPartySync } from '@/party/partySync';
 import { startConnect } from '@/connect/session';
@@ -76,11 +76,7 @@ export function AppShell() {
   const extension = useExtension();
   const bannerDismissed = useUi((s) => s.installBannerDismissed);
   const dismissBanner = useUi((s) => s.dismissInstallBanner);
-  const fullScreen = useUi((s) => s.fullScreen);
   const sidePanelOpen = useUi((s) => s.sidePanel !== null && !s.fullScreen);
-  const [fullScreenMounted, setFullScreenMounted] = useState(fullScreen);
-  if (fullScreen && !fullScreenMounted) setFullScreenMounted(true);
-  useEffect(() => { if (!fullScreen) setFullScreenMounted(false); }, [fullScreen]);
 
 
   const scrollRef = useRef<HTMLElement>(null);
