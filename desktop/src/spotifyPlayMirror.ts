@@ -963,7 +963,11 @@ function leaveRefused(): void {
   refusedAtMs = 0;
   if (refusedUri !== uri && refusedSongs < MIRROR_RULES.refusedSongs) {
     refusedUri = uri;
-    log(`no Widevine licence for ${uri}; trying once more`);
+    log(`no Widevine licence for ${uri}; rebuilding hidden window and trying once more`);
+    // A licence 403 can come from a wedged CDM/session in this window
+    // (mobile rebuilds its WebView renderer the same way); a same-window
+    // retry just re-asks with the same rejected licence state.
+    destroyMirrorWindow('Widevine licence refused (403)');
     startAgain('Widevine licence refused (403)', 600);
     return;
   }

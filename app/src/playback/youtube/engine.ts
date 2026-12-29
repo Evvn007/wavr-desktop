@@ -551,17 +551,19 @@ export class YouTubeEngine {
       const lookup = meta && config.desktop && !youtubeOnly && !isVideo && !isPinned(videoId) ? this.lookUp(meta) : null;
       const exclusiveRequested = allowExclusive ? await isExclusiveAudioRequested() : false;
       this.checkCurrent(generation);
-      const direct = useAddons.getState().directSourceStream && !inParty;
       const fastColdStart = Boolean(coldStartPending && lookup && meta && !isVideo);
       let addonFailed = false;
       // Cold start and Bit-Perfect get the shorter wait, not none: zero
       // meant opus won every first track. A party never waits (sync), and
       // a preload's own longer preference still wins.
-      const addonWaitMs = inParty
+      // Prefetch must not sit idle waiting for an addon before it even
+      // resolves YouTube: that serial wait is why a queued next track was
+      // still loading when the listener skipped to it. The lookup keeps
+      // running in parallel, wins below if it lands before the stream
+      // starts, and otherwise upgrades via the deferred second look.
+      const addonWaitMs = inParty || prefetch
         ? 0
-        : prefetch
-          ? Math.max(preferAddonWaitMs, direct ? 6_000 : LOSSLESS_WAIT_MS)
-          : fastColdStart || exclusiveRequested
+        : fastColdStart || exclusiveRequested
             ? Math.max(preferAddonWaitMs, LOSSLESS_WAIT_MS)
             : FOREGROUND_ADDON_WAIT_MS;
       if (lookup && meta && addonWaitMs > 0) {
