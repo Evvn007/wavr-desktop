@@ -35,5 +35,10 @@ exports.default = async function evsSign(context) {
     ],
     { stdio: 'inherit', env: { ...process.env, EVS_NO_ASK: '1' } },
   );
-  console.log('EVS: production VMP signing done');
+  execFileSync(
+    python,
+    ['-m', 'castlabs_evs.vmp', '--no-ask', 'verify-pkg', context.appOutDir],
+    { stdio: 'inherit', env: { ...process.env, EVS_NO_ASK: '1' } },
+  );
+  console.log('EVS: production VMP signing done and verified');
 };

@@ -43,7 +43,13 @@ protocols:
 asar: true
 # Production Widevine/VMP signing via castlabs EVS (scripts/evs-sign.cjs);
 # skips with a warning until EVS_ACCOUNT_NAME/EVS_PASSWD secrets exist.
+# afterPack signs, then electron-builder edits wavr.exe icon/metadata
+# (signAndEditExecutable) which changes the exe hash and invalidates the
+# VMP signature (Spotify licence HTTP 403). afterSign re-signs the final
+# exe; win.sign below is a no-op custom signer so the signing phase (and
+# therefore afterSign) runs even though installers stay unsigned.
 afterPack: scripts/evs-sign.cjs
+afterSign: scripts/evs-sign.cjs
 asarUnpack:
   - out/*.node
 npmRebuild: false
@@ -56,6 +62,12 @@ win:
   icon: build/icon.ico
   # Still edit the exe's icon/version metadata; that is not code signing.
   signAndEditExecutable: true
+  # No-op custom signer (scripts/win-sign-noop.cjs): keeps the build
+  # unsigned, but makes electron-builder run its signing phase so the
+  # afterSign EVS re-sign above fires after the exe edit.
+  sign: scripts/win-sign-noop.cjs
+  publisherName: flamex111
+  verifyUpdateCodeSignature: false
   target:
     - target: msi
       arch: [x64]
