@@ -403,14 +403,14 @@ export default function AppearanceSettingsPage() {
           />
           <Toggle
             label="Art Transition"
-            detail="Blend the cover into the next song's cover in the full-screen player, instead of cutting."
+            detail="Reveal the next cover from the centre with a circular iris."
             icon={<Layers size={18} />}
             checked={artTransition}
             onChange={setArtTransition}
           />
           <Toggle
             label="Mini-player Art Transition"
-            detail="Blend the cover into the next song's cover in the mini player, instead of cutting."
+            detail="Use the same iris reveal on the mini-player cover."
             icon={<Layers size={18} />}
             checked={miniArtTransition}
             onChange={setMiniArtTransition}

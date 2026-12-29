@@ -1,0 +1,214 @@
+.wavr-opening {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  overflow: hidden;
+  user-select: none;
+  contain: strict;
+  background: radial-gradient(circle at 50% 50%, #12141a 0%, #08090c 46%, #030305 100%);
+  -webkit-app-region: no-drag;
+}
+
+.wavr-opening[data-opening='true'] {
+  pointer-events: none;
+}
+
+.wavr-opening-stage {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+/* Anchored dead-center at (50%, 50%) — text & bar hang below via absolute positioning
+   so they never push the W logo upward off the Iris origin. */
+.wavr-opening-core {
+  position: relative;
+  width: clamp(134px, 16.5vw, 182px);
+  aspect-ratio: 74 / 52;
+  display: grid;
+  place-items: center;
+  will-change: transform, opacity;
+  transform: translate3d(0, 0, 0);
+}
+
+.wavr-opening-halo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 380px;
+  height: 380px;
+  margin: -190px 0 0 -190px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(224, 236, 255, 0.18) 0%,
+    rgba(162, 184, 214, 0.085) 30%,
+    rgba(255, 255, 255, 0.02) 52%,
+    transparent 70%
+  );
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(0.76);
+  animation: wavr-open-halo 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.wavr-opening-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 152px;
+  height: 152px;
+  margin: -76px 0 0 -76px;
+  border-radius: 50%;
+  border: 1px solid rgba(232, 240, 255, 0.24);
+  opacity: 0;
+  transform: translate3d(0, 0, 0) scale(0.55);
+  animation: wavr-open-pulse 1.05s cubic-bezier(0.22, 1, 0.36, 1) 0.4s forwards;
+}
+
+.wavr-opening-mark {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 0 16px rgba(214, 230, 255, 0.22));
+}
+
+.wavr-opening-outline {
+  fill: none;
+  stroke: rgba(242, 247, 255, 0.92);
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: wavr-open-trace 0.66s cubic-bezier(0.22, 1, 0.36, 1) 0.04s forwards;
+}
+
+.wavr-opening-fill {
+  opacity: 0;
+  transform-origin: 48px 52px;
+  animation: wavr-open-fill 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.36s forwards;
+}
+
+.wavr-opening-sheen {
+  transform: translateX(-48px) skewX(-22deg);
+  animation: wavr-open-sheen 0.68s cubic-bezier(0.22, 1, 0.36, 1) 0.55s forwards;
+}
+
+.wavr-opening-footer {
+  position: absolute;
+  top: calc(100% + 26px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.wavr-opening-word {
+  font-family: 'wavr SF Pro Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.44em;
+  text-indent: 0.44em;
+  color: rgba(235, 242, 252, 0.8);
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  animation: wavr-open-word 0.48s cubic-bezier(0.22, 1, 0.36, 1) 0.54s forwards;
+}
+
+.wavr-opening-track {
+  position: relative;
+  width: 96px;
+  height: 1.5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+  opacity: 0;
+  animation: wavr-open-track-in 0.3s ease-out 0.48s forwards;
+}
+
+.wavr-opening-bar {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, rgba(188, 206, 232, 0.75), rgba(255, 255, 255, 0.98));
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+/* Expanding frosted edge ring riding the compositor clip-path cutout (pure transform: scale). */
+.wavr-opening-ring {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 10001;
+  border-radius: 50%;
+  border: 2px solid rgba(232, 242, 255, 0.88);
+  box-shadow:
+    inset 0 0 0 6px rgba(196, 218, 248, 0.12),
+    0 0 0 6px rgba(196, 218, 248, 0.1);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.01);
+  will-change: transform, opacity;
+}
+
+@keyframes wavr-open-halo {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) scale(0.72); }
+  55% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.03); }
+  100% { opacity: 0.82; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes wavr-open-pulse {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) scale(0.55); }
+  30% { opacity: 0.65; }
+  100% { opacity: 0; transform: translate3d(0, 0, 0) scale(1.88); }
+}
+
+@keyframes wavr-open-trace {
+  0% { stroke-dashoffset: 1; opacity: 0.35; }
+  20% { opacity: 1; }
+  80% { stroke-dashoffset: 0; opacity: 0.95; }
+  100% { stroke-dashoffset: 0; opacity: 0.18; }
+}
+
+@keyframes wavr-open-fill {
+  0% { opacity: 0; transform: scale(0.96); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes wavr-open-sheen {
+  0% { transform: translateX(-48px) skewX(-22deg); opacity: 0; }
+  18% { opacity: 0.92; }
+  82% { opacity: 0.88; }
+  100% { transform: translateX(102px) skewX(-22deg); opacity: 0; }
+}
+
+@keyframes wavr-open-word {
+  0% { opacity: 0; transform: translate3d(0, 6px, 0); letter-spacing: 0.56em; text-indent: 0.56em; }
+  100% { opacity: 0.82; transform: translate3d(0, 0, 0); letter-spacing: 0.44em; text-indent: 0.44em; }
+}
+
+@keyframes wavr-open-track-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wavr-opening-outline { stroke-dashoffset: 0; animation: none; opacity: 0.2; }
+  .wavr-opening-fill { opacity: 1; animation: none; }
+  .wavr-opening-sheen, .wavr-opening-pulse { display: none; }
+  .wavr-opening-halo { opacity: 0.6; transform: none; animation: none; }
+  .wavr-opening-word { opacity: 0.8; transform: none; animation: none; }
+  .wavr-opening-track { opacity: 0.8; animation: none; }
+}

@@ -16,6 +16,8 @@
  * out from the loop it is in, so nothing drifts and every change can be
  * posted with an exact input position.
  */
+import { rampMix, handover, HANDOVER_SEC } from './mixGains';
+import { bassSwap } from './bassSwap';
 import type { BeatSide, TrackAnalysis, VocalWindow } from '../analysis/types';
 import type { LoopChange, LoopDeck } from './loopDeck';
 
@@ -60,8 +62,8 @@ export const IN_SEARCH_SEC = 45;
 /** Seconds of each song decoded for the decks: the search span plus room around it. */
 export const OUT_REGION_SEC = OUT_SEARCH_SEC + 5;
 export const IN_REGION_SEC = IN_SEARCH_SEC + 40;
-/** Element <-> deck handovers: identical audio crossed this quickly is heard as one. */
-const HANDOVER_SEC = 0.025;
+// Longer than LoopDeck's 250ms posting horizon, inside the decoded lead-in.
+const PREROLL_SEC = .45;
 const BASS_CUT_DB = -18;
 
 /** Where a song is sung, in its own seconds, from its synced lyrics. */
@@ -376,7 +378,12 @@ export function scheduleLoopMix(plan: LoopMixPlan, outDeck: LoopDeck, inDeck: Lo
   const outLoopBeats = out.bars * 4;
   const inLoopBeats = inn.bars * 4;
   const inPerBeat = fold * inn.beatSec; // incoming track seconds per outgoing beat
-  const outChanges: LoopChange[] = [];
+  // Keep the first kick intact. Warm the stretcher silently before the
+  // overlap, reading the matching lead-in from the decoded source.
+  const outChanges: LoopChange[] = [{
+    output: t0 - PREROLL_SEC, input: out.loop[0] - PREROLL_SEC,
+    rate: 1, active: true, loop: null,
+  }];
   const inChanges: LoopChange[] = [];
   for (let k = 0; k < beats; k++) {
     const t = beatTimes[k]!;
@@ -411,25 +418,20 @@ export function scheduleLoopMix(plan: LoopMixPlan, outDeck: LoopDeck, inDeck: Lo
   const ig = inDeck.gain.gain;
   og.cancelScheduledValues(0);
   ig.cancelScheduledValues(0);
-  og.setValueAtTime(0, t0 - HANDOVER_SEC);
-  og.linearRampToValueAtTime(1, t0);
+  og.setValueAtTime(0, t0 - PREROLL_SEC);
+  handover(og, t0 - HANDOVER_SEC, true);
   const enterEnd = beatTimes[rampFrom]!;
   const rampEnd = beatTimes[rampTo]!;
   ig.setValueAtTime(0, t0);
-  ig.linearRampToValueAtTime(0.55, enterEnd);
-  og.setValueAtTime(1, enterEnd);
-  og.linearRampToValueAtTime(0.6, rampEnd);
-  ig.linearRampToValueAtTime(1, rampEnd);
-  og.linearRampToValueAtTime(0, releaseAt);
-  ig.setValueAtTime(1, elementAt);
-  ig.linearRampToValueAtTime(0, elementAt + HANDOVER_SEC);
+  const pivot = Math.round((rampFrom + rampTo) / 2);
+  const mid = beatTimes[pivot]!;
+  rampMix(og, ig, t0, enterEnd, 0, .30);
+  rampMix(og, ig, enterEnd, mid, .30, .5);
+  rampMix(og, ig, mid, rampEnd, .5, .70);
+  rampMix(og, ig, rampEnd, releaseAt, .70, 1);
+  handover(ig, elementAt, false);
 
-  // bass: the incoming loop comes in without it; they swap over one bar mid-ramp
-  const mid = beatTimes[Math.round((rampFrom + rampTo) / 2)]!;
-  const bar = 4 * (60 / tempo(Math.round((rampFrom + rampTo) / 2)));
-  inDeck.eq.setGainAt('low', BASS_CUT_DB, t0);
-  outDeck.eq.rampGain('low', 0, BASS_CUT_DB, mid - bar / 2, bar);
-  inDeck.eq.rampGain('low', BASS_CUT_DB, 0, mid - bar / 2, bar);
+  bassSwap(outDeck.eq, inDeck.eq, t0, mid, 60 / tempo(pivot), BASS_CUT_DB);
   // the outgoing loop drains away through a rising high-pass once the tempo has arrived
   const hp = outDeck.sweep.highpass.frequency;
   hp.setValueAtTime(20, rampEnd);

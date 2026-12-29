@@ -6,7 +6,6 @@
 // whole bars sample-accurately and change tempo with the pitch kept, over any
 // ratio, which an <audio> element can't.
 import SignalsmithStretch, { type SignalsmithStretchNode } from 'signalsmith-stretch';
-import { collectGarbage } from '@/lib/gc';
 import { ThreeBandEQ } from './eq';
 import type { PcmRegion } from './loopMix';
 
@@ -84,7 +83,9 @@ export class LoopDeck {
     this.stop();
     this.loadedKey = null;
     // the worklet hands the region back to this thread, where it's garbage
-    void this.stretch.dropBuffers().then(collectGarbage);
+    // Let V8 reclaim the transferred buffers together. Forcing a full GC
+    // here blocks the renderer twice at the end of each loop transition.
+    void this.stretch.dropBuffers();
   }
 
   /** Queues changes (sorted by output); each is posted just before it's due. */

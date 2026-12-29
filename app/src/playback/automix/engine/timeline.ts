@@ -19,7 +19,7 @@ export class Timeline {
   private points: TimelinePoint[] = [];
 
   add(p: TimelinePoint): void {
-    this.points = this.points.filter((q) => q.output < p.output);
+    while (this.points.length && this.points[this.points.length - 1]!.output >= p.output) this.points.pop();
     this.points.push(p);
   }
 

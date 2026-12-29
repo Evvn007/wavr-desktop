@@ -9,11 +9,11 @@
 // 12-second equal-power crossfade. The handoff to the incoming track happens
 // at the blend's midpoint, where the phone's CrossfadeController hands over.
 import type { TrackAnalysis } from '../analysis/types';
-import { collectGarbage } from '@/lib/gc';
 import { analyzer } from '../analysis/analyzer';
 import type { Deck } from './deck';
 import type { Candidate } from './selector';
-import { scheduleTransition, plannedBars, MIN_GRID_CONFIDENCE, type TransitionPlan } from './transition-scheduler';
+import { handover, HANDOVER_SEC } from './mixGains';
+import { scheduleTransition, fallbackWindow, plannedBars, MIN_GRID_CONFIDENCE, type TransitionPlan } from './transition-scheduler';
 import { asOutgoing, gridOf, phraseAtOrBefore } from './grid';
 import { audioState, trace } from './trace';
 import type { LoopDeck } from './loopDeck';
@@ -135,7 +135,8 @@ export class AutoDJ {
   private bothAnalyzed = false;
   /** wavr: the loop mix for the coming pair, once its bars are chosen and loaded on the decks. */
   private loopPlan: LoopMixPlan | null = null;
-  private loopPreparing: string | null = null;
+  // A rejected pair must not decode two full songs again on every tick.
+  private loopAttempt: { key: string; retryAfter?: number } | null = null;
   private loopTimes: LoopMixTimes | null = null;
   private loopDecks: [LoopDeck, LoopDeck] | null = null;
   private beatSec: number | null = null;
@@ -260,7 +261,7 @@ export class AutoDJ {
       this.host.hold(false);
     }
     this.loopPlan = null;
-    this.loopPreparing = null;
+    this.loopAttempt = null;
     if (this.blend) {
       this.blend.from.cancel();
       this.blend.to.cancel();
@@ -327,6 +328,8 @@ export class AutoDJ {
       const queued = this.host.next();
       if (!queued) {
         this.nextKey = null;
+        this.loopAttempt = null;
+        this.loopPlan = null;
         this.window = null;
         this.push();
         return;
@@ -345,7 +348,7 @@ export class AutoDJ {
       // to plan. Until then nothing is drawn on the seek bar, and if they
       // aren't ready in time the song plays to its end and crossfades there
       // (a stub has no grid and no outro, so AutoMix's fallback lands at the
-      // last 12 s) rather than cutting away mid-song.
+      // last few seconds) rather than cutting away mid-song.
       const rawCurrent = this.currentAnalysis();
       const liveDur = front.durationSec;
       if (!rawCurrent && liveDur <= 1) {
@@ -363,10 +366,12 @@ export class AutoDJ {
           ? validCurrent!
           : stubAnalysis(playing, liveDur > 1 ? liveDur : (validCurrent?.durationSec ?? 0)),
       );
-      if (this.bothAnalyzed && !this.loopPlan && this.trackRemaining() < LOOP_PREPARE_SEC) {
+      const remaining = this.timeToMixOut(cur);
+      const left = this.trackRemaining();
+      if (this.bothAnalyzed && !this.loopPlan && left < LOOP_PREPARE_SEC && left > LOOP_SETUP_SEC &&
+          remaining > SCHEDULE_WINDOW_SEC + 3) {
         void this.prepareLoopMix(cur, nextAnalysis!);
       }
-      const remaining = this.timeToMixOut(cur);
       if (!this.bothAnalyzed) this.window = null;
 
       if (this.nextKey && this.nextLoadedKey !== this.nextKey && remaining < PRELOAD_WINDOW_SEC) {
@@ -410,10 +415,10 @@ export class AutoDJ {
     if (this.loopPlan) this.loopPlan = null; // the playhead went past it
     const grid = gridOf(cur);
     if (!grid || cur.gridConfidence < MIN_GRID_CONFIDENCE) {
-      const target = Math.max(0, (cur.outroStartSec ?? cur.durationSec) - 12);
-      this.window = { videoId: cur.fileKey, startSec: target, endSec: target + 12 };
+      const { start, end } = fallbackWindow(cur);
+      this.window = { videoId: cur.fileKey, startSec: start, endSec: end };
       this.beatSec = null;
-      return Math.max(0, target - pos);
+      return Math.max(0, (start - pos) / (front.timeline.rateAt(now) || 1));
     }
     const outRate = front.timeline.rateAt(now) || 1;
     const effBpm = grid.bpm * outRate;
@@ -489,13 +494,16 @@ export class AutoDJ {
    */
   private async prepareLoopMix(cur: TrackAnalysis, next: TrackAnalysis): Promise<void> {
     const key = `${cur.fileKey}>${next.fileKey}`;
-    if (this.loopPreparing === key) return;
-    this.loopPreparing = key;
-    const stillWanted = () => this.loopPreparing === key && this.currentKey === cur.fileKey && this.nextKey === next.fileKey;
+    if (this.loopAttempt?.key === key && Date.now() < (this.loopAttempt.retryAfter ?? Infinity)) return;
+    const attempt: { key: string; retryAfter?: number } = { key };
+    this.loopAttempt = attempt;
+    const stillWanted = () => this.loopAttempt === attempt && this.state === 'playing' &&
+      this.currentKey === cur.fileKey && this.nextKey === next.fileKey;
     try {
       const outGrid = asOutgoing(cur);
       if (outGrid.gridConfidence < MIN_GRID_CONFIDENCE || next.gridConfidence < MIN_GRID_CONFIDENCE) return;
       this.loopDecks ??= await this.host.loopDecks();
+      if (!stillWanted()) return;
       const ctx = this.host.ctx;
       const [outBytes, inBytes, outSung, inSung] = await Promise.all([
         analyzer.audioBytes(cur.fileKey),
@@ -503,6 +511,7 @@ export class AutoDJ {
         this.host.sungSpans(cur.fileKey).catch(() => null),
         this.host.sungSpans(next.fileKey).catch(() => null),
       ]);
+      if (!stillWanted()) return;
       // One song decoded at a time, and only the stretch each deck plays kept
       // from it: two whole 48 kHz stereo decodes held together are ~180 MB.
       const outRegion = regionOf(
@@ -518,15 +527,14 @@ export class AutoDJ {
       if (!plan) return;
       const [outDeck, inDeck] = this.loopDecks;
       await outDeck.load(cur.fileKey, outRegion);
+      if (!stillWanted()) return;
       await inDeck.load(next.fileKey, inRegion);
-      // the two whole decodes the regions were cut from
-      collectGarbage();
       if (!stillWanted()) return;
       this.loopPlan = plan;
     } catch (error) {
       console.warn('automix: loop mix not prepared', error);
-    } finally {
-      if (this.loopPreparing === key && !this.loopPlan) this.loopPreparing = null;
+      // No timers or retained audio buffers while waiting for another attempt.
+      attempt.retryAfter = Date.now() + 30000;
     }
   }
 
@@ -541,6 +549,8 @@ export class AutoDJ {
     const from = this.host.front();
     const to = this.host.back();
     await from.anchorPrecise();
+    if (this.loopPlan !== plan || this.state !== 'playing' || this.host.front() !== from ||
+        this.host.next()?.videoId !== plan.in.key) return;
     const now = this.host.ctx.currentTime;
     const t0 = from.timeline.ctxTimeAt(plan.out.loop[0], now);
     if (t0 === null || t0 - now < 1) {
@@ -560,15 +570,13 @@ export class AutoDJ {
     // the outgoing element hands its sound to the deck at the loop start, then pauses
     const og = from.gain.gain;
     og.cancelScheduledValues(now);
-    og.setValueAtTime(1, t0 - 0.025);
-    og.linearRampToValueAtTime(0, t0);
+    handover(og, t0 - HANDOVER_SEC, false);
     from.pauseAt(t0 + 0.06);
     // the incoming element starts unheard 1.5 s early, held to the deck's clock, and takes over
     const ig = to.gain.gain;
     ig.cancelScheduledValues(now);
     ig.setValueAtTime(0, now);
-    ig.setValueAtTime(0, times.elementAt);
-    ig.linearRampToValueAtTime(1, times.elementAt + 0.025);
+    handover(ig, times.elementAt, true);
     to.eq.reset();
     to.playAt({ ctxTime: times.elementAt - 1.5, trackTime: times.elementTrackTime - 1.5, rate: 1 });
     to.lock(null);
@@ -605,7 +613,7 @@ export class AutoDJ {
       this.host.hold(false);
     }
     this.loopPlan = null;
-    this.loopPreparing = null;
+    this.loopAttempt = null;
     if (blend) {
       if (!blend.handedOff) this.host.handoff();
       blend.from.cancel();

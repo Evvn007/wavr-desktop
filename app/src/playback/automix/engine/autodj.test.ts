@@ -13,9 +13,10 @@ vi.mock('../analysis/analyzer', () => ({
   },
 }));
 
+import { analyzer } from '../analysis/analyzer';
 import { AutoDJ, type AutomixHost } from './autodj';
 import type { Deck } from './deck';
-import { scheduleTransition } from './transition-scheduler';
+import { plannedBars, scheduleTransition } from './transition-scheduler';
 
 function makeTrackAnalysis(videoId: string, durationSec: number, overrides: Partial<TrackAnalysis> = {}): TrackAnalysis {
   return {
@@ -27,7 +28,7 @@ function makeTrackAnalysis(videoId: string, durationSec: number, overrides: Part
     beatIntervalSec: 0.5,
     firstDownbeatSec: 0.5,
     gridConfidence: 0.9,
-    camelot: '8A',
+    camelot: { num: 8, letter: 'A' },
     keyName: 'A minor',
     keyConfidence: 0.9,
     energy: 0.8,
@@ -216,5 +217,101 @@ describe('AutoDJ boundary & mix-in safety guards', () => {
     // Must never start near the end of Track B (36s track with 16s blend should stay near the start).
     expect(plan.mixInTrackTime).toBeLessThanOrEqual(8);
     expect(plan.mixInTrackTime).toBeGreaterThanOrEqual(0);
+  });
+
+  it('keeps long blends for compatible tracks and limits key or vocal collisions', () => {
+    const a = makeTrackAnalysis('a', 200);
+    const b = makeTrackAnalysis('b', 200);
+    expect(plannedBars(16, a, b, 1)).toBe(16);
+    expect(plannedBars(16, a, { ...b, camelot: { num: 2, letter: 'A' } }, 1)).toBe(4);
+    expect(plannedBars(16, a, { ...b, energy: .25 }, 1)).toBe(8);
+    const vocals = [{ startSec: 0, fps: 10, curve: Array(2000).fill(.95) }];
+    expect(plannedBars(16, { ...a, vocals }, { ...b, vocals }, 1)).toBe(4);
+    expect(plannedBars(16, { ...a, vocals }, b, 1)).toBe(16);
+  });
+
+  it('schedules a gridless fade near the actual end instead of at lookahead', () => {
+    const from = makeFakeDeck({ reportedTrackTime: 182 });
+    const to = makeFakeDeck({ id: 'B' });
+    const plan = scheduleTransition({ from, to, bars: 16,
+      fromAnalysis: makeTrackAnalysis('a', 200, { bpm: null, outroStartSec: null }),
+      toAnalysis: makeTrackAnalysis('b', 200) });
+    expect(plan.t0).toBeCloseTo(111.75);
+    expect(plan.mixOutTrackTime + plan.durationSec).toBeCloseTo(199.75);
+    expect(plan.style).toBe('crossfade');
+  });
+
+  it('fits a late load inside the remaining track and keeps the bass at the pivot', () => {
+    const from = makeFakeDeck({ reportedTrackTime: 191 });
+    const to = makeFakeDeck({ id: 'B' });
+    const plan = scheduleTransition({ from, to, bars: 16,
+      fromAnalysis: makeTrackAnalysis('a', 200), toAnalysis: makeTrackAnalysis('b', 200) });
+    expect(plan.style).toBe('blend');
+    expect(plan.mixOutTrackTime + plan.durationSec).toBeLessThan(200);
+    expect(plan.durationSec % 2).toBe(0);
+    const pivot = plan.t0 + plan.durationSec / 2;
+    expect(to.eq.rampGain).toHaveBeenCalledWith('low', -.8, 0, pivot, .35);
+    expect(from.eq.rampGain).toHaveBeenCalledWith('low', -.8, expect.any(Number), pivot, .35);
+  });
+
+  it('uses a quick fade when less than one bar remains', () => {
+    const from = makeFakeDeck({ reportedTrackTime: 198.8 });
+    const plan = scheduleTransition({ from, to: makeFakeDeck({ id: 'B' }), bars: 8, forceNow: true,
+      fromAnalysis: makeTrackAnalysis('a', 200), toAnalysis: makeTrackAnalysis('b', 200) });
+    expect(plan.style).toBe('crossfade');
+    expect(plan.durationSec).toBeGreaterThan(0);
+    expect(plan.mixOutTrackTime + plan.durationSec).toBeLessThan(200);
+  });
+
+  it('leaves reused decks alone after a cancelled transition', () => {
+    const from = makeFakeDeck({ reportedTrackTime: 155 });
+    const to = makeFakeDeck({ id: 'B' });
+    scheduleTransition({ from, to, bars: 8,
+      fromAnalysis: makeTrackAnalysis('a', 200), toAnalysis: makeTrackAnalysis('b', 200) });
+    from.cancel();
+    to.cancel();
+    vi.advanceTimersByTime(90000);
+    expect(from.eq.reset).not.toHaveBeenCalled();
+    expect(from.setVolume).not.toHaveBeenCalled();
+    expect(to.resetSweep).not.toHaveBeenCalled();
+  });
+
+  it('decodes each track only once when no usable instrumental loop exists', async () => {
+    const front = makeFakeDeck({ reportedTrackTime: 106, durationSec: 200 });
+    const back = makeFakeDeck({ id: 'B' });
+    const decodeAudioData = vi.fn(async () => ({
+      duration: 200, sampleRate: 100, length: 20000, numberOfChannels: 1,
+      getChannelData: () => new Float32Array(20000),
+    }));
+    mockAnalyzerGet.mockImplementation(id => makeTrackAnalysis(id, 200));
+    vi.mocked(analyzer.audioBytes).mockResolvedValue(new ArrayBuffer(4));
+    const dj = new AutoDJ({
+      ctx: { currentTime: 100, decodeAudioData } as unknown as AudioContext,
+      front: () => front, back: () => back,
+      current: () => ({ videoId: 'a', title: 'A', artist: 'A' }),
+      next: () => ({ videoId: 'b', title: 'B', artist: 'B' }),
+      loadBack: vi.fn(async () => true), handoff: vi.fn(), finished: vi.fn(),
+      loopDecks: vi.fn(async () => [] as never), sungSpans: vi.fn(async () => null), hold: vi.fn(),
+    });
+    dj.start();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(decodeAudioData).toHaveBeenCalledTimes(2);
+    dj.stop();
+  });
+
+  it('returns to native tempo smoothly within the servo release window', () => {
+    const from = makeFakeDeck({ reportedTrackTime: 150 });
+    const to = makeFakeDeck({ id: 'B' });
+    const plan = scheduleTransition({ from, to, bars: 8, fromAnalysis: makeTrackAnalysis('a', 200),
+      toAnalysis: makeTrackAnalysis('b', 200, { bpm: 100, beatIntervalSec: .6 }) });
+    const calls = vi.mocked(to.setRate).mock.calls;
+    let previous = plan.rate;
+    expect(previous).toBeCloseTo(1.2);
+    for (const [rate] of calls) {
+      expect(Math.abs(rate - previous)).toBeLessThanOrEqual(.00601);
+      previous = rate;
+    }
+    expect(previous).toBe(1);
+    expect(calls.at(-1)![1]).toBeCloseTo(plan.t0 + plan.durationSec + 24);
   });
 });

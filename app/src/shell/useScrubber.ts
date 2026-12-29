@@ -92,17 +92,14 @@ export function useScrubber(pausedByHost = false, { hideTimestampsDuringMix = tr
             qualityLabel.current.style.transform = mix.active
               ? `translateY(${(1 - mix.qualityFade) * 3}px) scale(${0.96 + mix.qualityFade * 0.04})`
               : '';
-            if (mix.active && mix.qualityFade < 0.2) qualityLabel.current.dataset.hidden = '';
-            else delete qualityLabel.current.dataset.hidden;
+            qualityLabel.current.toggleAttribute('data-hidden', mix.active && mix.qualityFade < 0.2);
           }
           mixLabel.current.style.opacity = mix.active ? String(mix.mixFade) : '0';
           mixLabel.current.style.transform = mix.active
             ? `translateY(${(1 - mix.mixFade) * -3}px) scale(${0.96 + mix.mixFade * 0.04})`
             : '';
-          if (mix.active) mixLabel.current.dataset.visible = '';
-          else delete mixLabel.current.dataset.visible;
-          if (mix.active && mix.mixFade > 0.2) mixLabel.current.dataset.active = '';
-          else delete mixLabel.current.dataset.active;
+          mixLabel.current.toggleAttribute('data-visible', mix.active);
+          mixLabel.current.toggleAttribute('data-active', mix.active && mix.mixFade > 0.2);
           applyMixingCharsStyle(
             mixLabel.current,
             mix.ripplePhase,

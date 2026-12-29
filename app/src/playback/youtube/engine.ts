@@ -1901,7 +1901,7 @@ export class YouTubeEngine {
   }
 
   /** Stops the loaded track cleanly without leaving an audio element playing. */
-  async stop(): Promise<void> {
+  async stop({ collect = true }: { collect?: boolean } = {}): Promise<void> {
     this.generation++;
     this.allowExclusive = true;
     this.abandonTrack();
@@ -1921,7 +1921,7 @@ export class YouTubeEngine {
         shaka.net.NetworkingEngine.registerScheme(scheme, shaka.net.HttpFetchPlugin.parse, shaka.net.NetworkingEngine.PluginPriority.FALLBACK);
       }
     }
-    collectGarbage();
+    if (collect) collectGarbage();
   }
 }
 

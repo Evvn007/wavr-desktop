@@ -706,10 +706,13 @@ function ensureAutomix(): Promise<AutomixGraph | null> {
           usePlayer.setState(on ? { status: 'playing', mixing: true } : { mixing: false });
         },
         finished: () => {
+          // Resume background work once both decks are out of the blend.
+          resumeQueueWork();
           const promoted = all[active]!;
           trace(`FINISHED: active=${active}`, `promoted ${audioState(promoted.audio)}`, `stopped ${audioState(all[1 - active]!.audio)}`);
+          // Let V8 reclaim the old deck normally while the new song is audible.
           void all[1 - active]!.engine
-            .stop()
+            .stop({ collect: false })
             .catch(() => {})
             .finally(() => {
               if (decks?.[active] === promoted && !promoted.engine.isExclusiveActive()) {
@@ -785,7 +788,7 @@ function automixHandoff() {
   active = 1 - active;
   usePlayer.setState((s) => ({ queue: plan.queue, index: plan.index, deck: s.deck + 1, status: 'playing' }));
   applyTrack(loaded.track, entry.track);
-  afterTrackStarted();
+  afterTrackStarted(true);
   intent();
 }
 
@@ -1819,7 +1822,7 @@ async function advance(auto: boolean, autoplay = true, requestedAt = performance
 }
 
 /** Once a track is under way: prune hand-queued tracks already played, and top up AutoPlay. */
-function afterTrackStarted() {
+function afterTrackStarted(deferWarmup = false) {
   const { queue, index } = usePlayer.getState();
   const played = new Set(playedUserQueueIndices(queue.map((e) => e.tier), index));
   if (played.size) {
@@ -1828,6 +1831,10 @@ function afterTrackStarted() {
       index: index - [...played].filter((i) => i < index).length,
     });
   }
+  if (!deferWarmup) resumeQueueWork();
+}
+
+function resumeQueueWork() {
   void refillAutoplay();
   if (extensionReady() && decks?.[0]) void decks[0].engine.warm().catch(() => {});
   scheduleNextPrefetch();
@@ -1842,7 +1849,7 @@ function scheduleQueueWarmup() {
   queueWarmup?.abort();
   window.clearTimeout(warmTimer);
   const { queue, index, repeat, status } = usePlayer.getState();
-  if (!decks) return;
+  if (!decks || graph?.dj.mixing) return;
   // Keep completed managers across the short loading state of a deck swap.
   if (status === 'loading' || status === 'buffering') return;
   const upcoming = status === 'playing' && !stopAfterTrack && !remote()
@@ -1859,7 +1866,7 @@ function scheduleQueueWarmup() {
   warmTimer = window.setTimeout(() => {
     void import('@/addons/resolve').then(async ({ warmAddonStream }) => {
       for (const { track } of work) {
-        if (signal.aborted) return;
+        if (signal.aborted || graph?.dj.mixing) return;
         if (!track.title || track.videoId.startsWith('disk:')) continue;
         await warmAddonStream(metaOf(track), signal).catch(() => {});
         await new Promise((resolve) => setTimeout(resolve, 600));
@@ -1871,7 +1878,7 @@ function scheduleQueueWarmup() {
       if (signal.aborted || !extensionReady()) return;
       await nextPrefetch?.promise;
       for (const { track, deck } of work.slice(1)) {
-        if (signal.aborted || usePlayer.getState().status !== 'playing') return;
+        if (signal.aborted || graph?.dj.mixing || usePlayer.getState().status !== 'playing') return;
         if (track.video || /^(disk|src|spotify):/.test(track.videoId) || hasLocalDownload(track.videoId)) continue;
         await deck.engine.prepareAhead(track.videoId, signal).catch(() => {});
       }

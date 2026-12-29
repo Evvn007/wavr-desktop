@@ -244,6 +244,7 @@ export function prefersReducedMotion(): boolean {
 }
 
 // Cached DOM element lookups so 60fps mix animation never runs querySelector every frame.
+const glowLevels = new WeakMap<Element, number>();
 const charCache = new WeakMap<HTMLElement, NodeListOf<HTMLElement>>();
 const pillPartsCache = new WeakMap<
   HTMLElement,
@@ -268,6 +269,7 @@ export function applyMixingCharsStyle(
       el.style.transform = '';
       el.style.opacity = '';
       el.style.textShadow = '';
+      glowLevels.delete(el);
     }
     return;
   }
@@ -283,10 +285,12 @@ export function applyMixingCharsStyle(
     const glow = s.glow * amplitude;
     el.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
     el.style.opacity = opacity.toFixed(3);
-    el.style.textShadow =
-      glow > 0.02
-        ? `0 0 ${(10 * glow).toFixed(2)}px color-mix(in srgb, var(--systemPrimary) ${(56 * glow).toFixed(1)}%, transparent)`
-        : '';
+    // Cache a few glow levels instead of repainting a unique blur every frame.
+    const level = Math.round(glow * 8);
+    if (glowLevels.get(el) !== level) {
+      el.style.textShadow = level ? `0 0 ${level * 1.25}px color-mix(in srgb, var(--systemPrimary) ${level * 7}%, transparent)` : '';
+      glowLevels.set(el, level);
+    }
   });
 }
 

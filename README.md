@@ -27,7 +27,7 @@
 
 ✦ **Animated covers** &nbsp;Apple Music animated artwork first, with Spotify Canvas fallback.
 
-✦ **Synced lyrics** &nbsp;Classic, Cinema, Code, Aurora, Chat, and Celestial star trail modes.
+✦ **Synced lyrics** &nbsp;Classic, Cinema, Code, Aurora, Chat, Dispatch, and Celestial star trail modes.
 
 ✦ **AutoMix and Karaoke** &nbsp;Beat matched DJ transitions and vocal models downloaded on first use inside Settings → Playback.
 

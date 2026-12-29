@@ -8,7 +8,7 @@
 // change, a 3-band EQ, a gain, and changes posted only when imminent. What
 // the worklet did sample-accurately, a phase-lock servo does here: while a
 // transition is in flight the element is held on its timeline by nudging its
-// pitch-preserving playbackRate, or by a seek when it is far off.
+// pitch-preserving playbackRate, with seeks reserved for a muted deck.
 import { ThreeBandEQ } from './eq';
 import { Timeline } from './timeline';
 import { audioState, trace } from './trace';
@@ -29,7 +29,7 @@ export interface PlayOptions {
 
 type Change = { output: number; input: number; rate: number; active: boolean };
 
-/** Off by more than this, a seek; below it, a rate nudge. */
+/** Only a silent deck can seek beyond this error. */
 const SEEK_ERROR_SEC = 0.25;
 /** Inside this, the element is on the beat (a 16th at 128 BPM is 117 ms). */
 const DEADBAND_SEC = 0.006;
@@ -230,7 +230,7 @@ export class Deck {
    */
   private scheduleChange(p: Change): void {
     this.timeline.add(p);
-    this.pending = this.pending.filter((q) => q.output < p.output);
+    while (this.pending.length && this.pending[this.pending.length - 1]!.output >= p.output) this.pending.pop();
     this.pending.push(p);
     // The start (the first change, from paused) more than a moment away: put
     // the element there now, so the seek's fetch is done by the time it plays.
@@ -240,14 +240,14 @@ export class Deck {
       this.audio.currentTime = p.input;
     }
     this.ensureTimer();
-    this.dispatch();
+    if (first === p) this.dispatch(false);
   }
 
   private ensureTimer() {
     this.dispatchTimer ??= setInterval(() => this.dispatch(), SERVO_MS);
   }
 
-  private dispatch(): void {
+  private dispatch(correctDrift = true): void {
     const now = this.ctx.currentTime;
     while (this.pending.length > 0) {
       const next = this.pending[0]!;
@@ -256,7 +256,7 @@ export class Deck {
       this.pending.shift();
       this.apply(next, now);
     }
-    if (this.locked) this.servo(now);
+    if (correctDrift && this.locked) this.servo(now);
     if (this.pending.length === 0 && !this.locked && this.dispatchTimer !== null) {
       clearInterval(this.dispatchTimer);
       this.dispatchTimer = null;
@@ -305,7 +305,13 @@ export class Deck {
     const rate = this.timeline.rateAt(at);
     if (expected === null || !this.timeline.activeAt(at) || audio.paused || audio.seeking || now < this.seekingUntil) return;
     const error = audio.currentTime - expected;
-    if (Math.abs(error) > SEEK_ERROR_SEC) {
+    // Never flush a live decoder to chase a late callback. Correct audible
+    // drift with the bounded rate glide below, and wait out buffering.
+    if (audio.readyState < 3) {
+      this.errors.length = 0;
+      return;
+    }
+    if (Math.abs(error) > SEEK_ERROR_SEC && this.gain.gain.value <= 0.001) {
       const target = expected + this.latencySec * rate;
       trace(
         `deck ${this.id} SERVO SEEK: expected=${expected.toFixed(2)} current=${audio.currentTime.toFixed(2)} error=${error.toFixed(2)} target=${target.toFixed(2)}`,
@@ -327,7 +333,12 @@ export class Deck {
     // once unfollowed/settling or louder, cap strictly to MAX_NUDGE to avoid WSOLA warble.
     const limit = this.leader !== null && this.gain.gain.value < 0.3 ? MAX_QUIET_NUDGE : MAX_NUDGE;
     const nudge = Math.abs(smoothed) < DEADBAND_SEC ? 0 : Math.max(-limit, Math.min(limit, -smoothed * SERVO_GAIN * (limit / MAX_NUDGE)));
-    const want = rate * (1 + nudge);
+    // Once audible, approach the correction rather than snapping from a
+    // quiet-deck nudge to the much tighter on-air limit in a single tick.
+    const targetRate = rate * (1 + nudge);
+    const delta = targetRate - audio.playbackRate;
+    const want = this.gain.gain.value < .3 ? targetRate :
+      audio.playbackRate + Math.max(-.006, Math.min(.006, delta));
     if (Math.abs(audio.playbackRate - want) > 0.0015) audio.playbackRate = want;
   }
 

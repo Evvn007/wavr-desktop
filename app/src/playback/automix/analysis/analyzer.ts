@@ -4,7 +4,6 @@
 // file, the queue is keyed by video id and takes priorities, and results are
 // kept in memory as well as IndexedDB so the mix loop can read them synchronously.
 import { isAddonKey } from '@/addons/resolve';
-import { collectGarbage } from '@/lib/gc';
 import { trackLog } from '@/playback/trackLog';
 import { getAnalysis, putAnalysis } from '../db';
 import { fetchAddonTrackAudio, fetchTrackAudio, type TrackAudio } from '../fetchAudio';
@@ -55,7 +54,7 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
  * long as the app ran, and one after the other they are never held together.
  */
 class Analyzer {
-  private queue: { videoId: string; tags: TrackTags }[] = [];
+  private queue: { videoId: string; tags: TrackTags; lookup: Promise<void> }[] = [];
   private running = false;
   private readonly results = new Map<string, TrackAnalysis>();
   private readonly status = new Map<string, AnalysisStatus>();
@@ -124,7 +123,7 @@ class Analyzer {
       return;
     }
     this.setStatus(videoId, 'pending');
-    void getAnalysis(videoId)
+    const lookup = getAnalysis(videoId)
       .then((cached) => {
         if (cached && cached.analysisVersion === ANALYSIS_VERSION) {
           setBounded(this.results, videoId, cached, MAX_ANALYZED_IN_MEMORY);
@@ -133,8 +132,8 @@ class Analyzer {
         }
       })
       .catch(() => undefined);
-    if (urgent) this.queue.unshift({ videoId, tags });
-    else this.queue.push({ videoId, tags });
+    if (urgent) this.queue.unshift({ videoId, tags, lookup });
+    else this.queue.push({ videoId, tags, lookup });
     void this.run();
   }
 
@@ -167,10 +166,12 @@ class Analyzer {
   private async run(): Promise<void> {
     if (this.running) return;
     this.running = true;
-    // Let the cache lookups above answer before downloading anything.
-    await new Promise((r) => setTimeout(r, 50));
     while (this.queue.length > 0) {
-      const { videoId, tags } = this.queue.shift()!;
+      const { videoId, tags, lookup } = this.queue[0]!;
+      await lookup;
+      // A cache hit removes the item. An urgent request can also overtake it.
+      if (this.queue[0]?.lookup !== lookup) continue;
+      this.queue.shift();
       if (this.status.get(videoId) !== 'pending') continue;
       this.setStatus(videoId, 'analyzing');
       const started = performance.now();
@@ -194,8 +195,6 @@ class Analyzer {
       }
     }
     this.running = false;
-    // what the analyses decoded and handed back, at once rather than whenever V8 next looks
-    collectGarbage();
   }
 
   private async analyzeOne(videoId: string, tags: TrackTags): Promise<TrackAnalysis> {
@@ -203,8 +202,6 @@ class Analyzer {
     const { bytes: arrayBuffer, musicVideo } = await this.trackAudio(videoId, tags);
     const fetched = performance.now();
     const { mono, durationSec, beatWindows, vocalWindows } = await decodeForAnalysis(arrayBuffer);
-    // the decodes the windows were cut from are garbage now, before the workers' heaps grow
-    collectGarbage();
     const decoded = performance.now();
 
     // Vite bundles each worker from the literal URL inside `new Worker(...)`.
@@ -258,13 +255,10 @@ async function decodeForAnalysis(arrayBuffer: ArrayBuffer): Promise<{
   beatWindows: { offsetSec: number; pcm: Float32Array }[];
   vocalWindows: { offsetSec: number; left: Float32Array; right: Float32Array }[];
 }> {
-  // wavr: one decoded copy of the song at a time (a 4-minute song is
-  // ~85 MB as 44.1 kHz stereo floats), and only the windows the models read
-  // are kept from each: the 22,050 Hz decode goes before the 44.1 kHz one.
 
   const decodeCtx = new OfflineAudioContext({ numberOfChannels: 1, length: 1, sampleRate: ANALYSIS_SR });
   const buffer = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
-  const mono = monoRange(buffer, 0, buffer.length);
+  const mono = await prepareMono(buffer);
   const durationSec = buffer.duration;
 
   const beatWindows: { offsetSec: number; pcm: Float32Array }[] = [];
@@ -275,10 +269,10 @@ async function decodeForAnalysis(arrayBuffer: ArrayBuffer): Promise<{
   // keeps the spectrogram honest without the second decode.
   if (USE_BEAT_MODEL) {
     const headSec = Math.min(durationSec, BEAT_WINDOW_SEC);
-    beatWindows.push({ offsetSec: 0, pcm: downsample2(mono, 0, headSec) });
+    beatWindows.push({ offsetSec: 0, pcm: await downsample2(mono, 0, headSec) });
     if (durationSec > BEAT_WINDOW_SEC) {
       const from = durationSec - BEAT_WINDOW_SEC;
-      beatWindows.push({ offsetSec: from, pcm: downsample2(mono, from, durationSec) });
+      beatWindows.push({ offsetSec: from, pcm: await downsample2(mono, from, durationSec) });
     }
   }
 
@@ -294,6 +288,7 @@ async function decodeForAnalysis(arrayBuffer: ArrayBuffer): Promise<{
       if (start >= 2 * VOCAL_WINDOW_SEC) vocalStarts.push(start);
     }
     for (const start of vocalStarts) {
+      await yieldRenderer();
       const a = Math.round(start * ANALYSIS_SR);
       const b = Math.min(left.length, a + Math.floor(VOCAL_WINDOW_SEC * ANALYSIS_SR));
       vocalWindows.push({ offsetSec: start, left: left.slice(a, b), right: right.slice(a, b) });
@@ -304,35 +299,46 @@ async function decodeForAnalysis(arrayBuffer: ArrayBuffer): Promise<{
 }
 
 /** [fromSec, toSec) of 44.1 kHz [mono] at 22,050 Hz: pair-average then take every other sample. */
-function downsample2(mono: Float32Array, fromSec: number, toSec: number): Float32Array {
+async function downsample2(mono: Float32Array, fromSec: number, toSec: number): Promise<Float32Array> {
   const from = Math.round(fromSec * ANALYSIS_SR);
   const to = Math.min(mono.length, Math.round(toSec * ANALYSIS_SR));
   const out = new Float32Array(Math.max(0, Math.floor((to - from) / (ANALYSIS_SR / BEAT_SR))));
   for (let i = 0; i < out.length; i++) {
+    if (i % CHUNK === 0) await yieldRenderer();
     const a = from + i * 2;
     out[i] = (mono[a]! + (mono[a + 1] ?? mono[a]!)) / 2;
   }
   return out;
 }
 
-/** Samples [from, to) of [buffer], downmixed to mono in a single cache-friendly pass for stereo. */
-function monoRange(buffer: AudioBuffer, from: number, to: number): Float32Array {
-  const channels = buffer.numberOfChannels;
-  if (channels === 1) return buffer.getChannelData(0).slice(from, to);
-  const len = Math.max(0, to - from);
-  const out = new Float32Array(len);
-  if (channels === 2) {
-    const left = buffer.getChannelData(0);
-    const right = buffer.getChannelData(1);
-    for (let i = 0; i < len; i++) {
-      out[i] = (left[from + i]! + right[from + i]!) * 0.5;
+// Yield between PCM batches so the mixer timer and animation frames can run.
+const CHUNK = 131072;
+function yieldRenderer(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: { yield(): Promise<void> } }).scheduler;
+  return scheduler?.yield?.() ?? new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+export async function prepareMono(buffer: AudioBuffer): Promise<Float32Array> {
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+  const out = new Float32Array(buffer.length);
+  const left = channels[0]!;
+  const right = channels[1];
+  let deadline = performance.now() + 3;
+  for (let from = 0; from < out.length; from += CHUNK) {
+    const end = Math.min(out.length, from + CHUNK);
+    if (!right) out.set(left.subarray(from, end), from);
+    else if (channels.length === 2) {
+      for (let i = from; i < end; i++) out[i] = (left[i]! + right[i]!) * 0.5;
+    } else {
+      const inv = 1 / channels.length;
+      for (const data of channels) {
+        for (let i = from; i < end; i++) out[i]! += data[i]! * inv;
+      }
     }
-    return out;
-  }
-  const inv = 1 / channels;
-  for (let ch = 0; ch < channels; ch++) {
-    const data = buffer.getChannelData(ch);
-    for (let i = 0; i < len; i++) out[i]! += data[from + i]! * inv;
+    if (performance.now() >= deadline && end < out.length) {
+      await yieldRenderer();
+      deadline = performance.now() + 3;
+    }
   }
   return out;
 }

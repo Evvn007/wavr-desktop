@@ -59,8 +59,8 @@ li[draggable=true][data-over] { background: color-mix(in srgb, var(--player-tint
   to { opacity: 1; translate: 0 0; }
 }
 @keyframes wavr-cover {
-  from { transform: scale(.979); }
-  to { transform: scale(1); }
+  from { clip-path: circle(0% at 50% 50%); }
+  to { clip-path: circle(72% at 50% 50%); }
 }
 @keyframes wavr-response {
   0% { scale: .85; }
@@ -79,9 +79,10 @@ li[draggable=true][data-over] { background: color-mix(in srgb, var(--player-tint
       & [data-depth]:hover { transform: perspective(1000px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateZ(12px); }
       & [data-depth]:hover::after { opacity: 1; }
     }
-    & [data-depth] img[data-blend][data-loaded] {
-      animation: wavr-cover 510ms var(--player-ease);
-      transition-timing-function: ease-in-out;
+    & [data-cover-iris][data-ready], & [data-cover-iris][data-loaded] {
+      animation: wavr-cover 520ms cubic-bezier(.35,0,.16,1);
+      transition-duration: 90ms !important;
+      & img:first-child { transition-duration: 90ms !important; }
     }
     & .search-reveal[aria-busy=false], & [data-suggestions], & .search-skeleton {
       animation: wavr-arrive 235ms var(--player-ease);
@@ -97,4 +98,8 @@ li[draggable=true][data-over] { background: color-mix(in srgb, var(--player-tint
       }
     }
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-cover-iris], [data-cover-iris] img { transition: none !important; }
 }

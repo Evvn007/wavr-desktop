@@ -66,9 +66,23 @@ let sharedLyricSheet: CSSStyleSheet | null = null;
 
 /** Suppresses every residual line blur (including .scroll-exiting) while `no-blur` is active during transitions. */
 const LINE_DEPTH = `
+  :host([data-full]) .lyrics-container {
+    --wavr-ink: color-mix(in oklab, var(--cover-color, #b6cfff) 36%, white);
+  }
+  :host([data-full]) .lyrics-line.active:not(.lyrics-gap) .lyrics-syllable.highlight {
+    filter: brightness(1.12) drop-shadow(0 0 .13em color-mix(in srgb,var(--wavr-ink) 46%,transparent));
+  }
+  :host([data-full]) .lyrics-line.active .lyrics-syllable,
+  :host([data-full]) .lyrics-line.active .lyrics-syllable span.char {
+    transition-duration: 180ms, 180ms, 180ms, 150ms;
+  }
+  :host([data-full]) .lyrics-line:is(.post-active-line,.next-active-line):not(.lyrics-gap) {
+    --lyplus-text-secondary: rgb(255 255 255 / .85);
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     :host([data-full]:not([data-still])) .lyrics-container:not(.is-unsynced) .lyrics-line:is(.active,.lyrics-activest):not(.lyrics-gap) {
-      animation: wavr-settle 420ms cubic-bezier(.22,1,.36,1);
+      animation: wavr-settle 325ms cubic-bezier(.22,1,.36,1);
     }
     @keyframes wavr-settle {
       from { translate: 0 3px; scale: .985; }
@@ -77,9 +91,9 @@ const LINE_DEPTH = `
     }
     :host([data-full]:not([data-still]):not([no-blur])) .lyrics-container:not(.is-unsynced):not(:hover):not(.is-scrolling)
     .lyrics-line:not(.active,.pre-active,.lyrics-activest,.lyrics-gap,.scroll-exiting) {
-      filter: blur(1.65px);
-      &:is(.prev-3,.next-3) { filter: blur(1.15px); }
-      &:is(.prev-2,.next-2) { filter: blur(.65px); }
+      filter: blur(1.35px);
+      &:is(.prev-3,.next-3) { filter: blur(.95px); }
+      &:is(.prev-2,.next-2) { filter: blur(.45px); }
       &:is(.post-active-line,.next-active-line) { filter: none; }
     }
   }
@@ -579,7 +593,7 @@ function LyricsView({
         ref={host}
         className={
           full
-            ? 'flex min-h-0 flex-1 [mask-image:linear-gradient(180deg,transparent,#000_var(--lyrics-top-fade,0px),#000_50%,transparent)]'
+            ? 'flex min-h-0 flex-1 [mask-image:linear-gradient(180deg,transparent,#000_var(--lyrics-top-fade,0px),#000_66%,transparent)]'
             : darkSurface
               ? 'flex min-h-0 flex-1'
               : 'flex min-h-0 flex-1 [mask-image:linear-gradient(180deg,transparent_0px,transparent_44px,#000_98px)]'

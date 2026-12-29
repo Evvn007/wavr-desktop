@@ -206,7 +206,7 @@ describe('AutomixOverviewDialog', () => {
     expect(dialog!.textContent).toContain('171 bpm');
     expect(dialog!.textContent).toContain('8A');
     expect(dialog!.textContent).toContain('4A');
-    expect(dialog!.textContent).toContain('16 Bars');
+    expect(dialog!.textContent).toContain('4 Bars');
     expect(dialog!.querySelector('canvas')).not.toBeNull();
 
     // Pressing Escape dismisses cleanly.

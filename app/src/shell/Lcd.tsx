@@ -161,6 +161,7 @@ function LcdPlaying({ nowPlaying }: { nowPlaying: NonNullable<ReturnType<typeof 
                 requestAnimationFrame(() => img.setAttribute('data-loaded', ''));
               }
             }}
+            data-cover-iris={!!previousArtwork || undefined}
             style={miniArtTransition ? { transitionDuration: `${ART_TRANSITION_MS}ms` } : undefined}
             className={`relative size-full object-cover transition-opacity ease-in data-loaded:opacity-100 ${
               miniArtTransition ? 'opacity-0' : 'opacity-100 transition-none'

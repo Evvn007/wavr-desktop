@@ -151,6 +151,18 @@ describe('planLoopMix on model beats', () => {
 });
 
 describe('scheduleLoopMix', () => {
+  it('prerolls the outgoing worklet on the original audio before the cross starts', () => {
+    const plan = planLoopMix(analysis('a', 120, 200), buffer(200), analysis('b', 125, 180), buffer(180), 0, CLEAR)!;
+    const out = fakeDeck();
+    scheduleLoopMix(plan, out, fakeDeck(), 100);
+    const [warm, beat] = out.changes;
+    expect(warm!.loop).toBeNull();
+    expect(warm!.output).toBeLessThan(beat!.output - .25);
+    expect(warm!.input).toBeGreaterThanOrEqual(0);
+    expect(warm!.input + (beat!.output - warm!.output) * warm!.rate).toBeCloseTo(beat!.input, 9);
+    expect(beat!.output).toBe(100);
+  });
+
   it('posts every beat exactly where the last left off, wrapping only at loop ends', () => {
     const plan = planLoopMix(analysis('o', 111, 200), buffer(200), analysis('i', 169, 180), buffer(180), 0, CLEAR)!;
     const outDeck = fakeDeck();

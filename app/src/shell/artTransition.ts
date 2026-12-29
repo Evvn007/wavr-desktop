@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 /** How long a cover crossfade blend runs on track change. */
 export const ART_TRANSITION_MS = 520;
@@ -18,7 +18,7 @@ export function usePreviousArtwork(
   const [previous, setPrevious] = useState<string | null>(null);
   const shownRef = useRef<string | null>(artworkUrl);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const shown = shownRef.current;
     shownRef.current = artworkUrl;
     if (!enabled || !shown || shown === artworkUrl) {

@@ -1,24 +1,27 @@
+import { typingTimeline } from './lyricTyping';
+import './LyricStages.css';
+import { DispatchIntro } from './DispatchIntro';
+import { useUi } from '@/state/ui';
 import { useVisualPause } from './useVisualPause';
 import { lyricIndex } from '@/lyrics/lyricIndex';
+import { DispatchLyrics, dispatchCues } from './DispatchLyrics';
 import { ChatLyrics } from './ChatLyrics';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { displayWords, endMs as lyricEndMs, type LyricLine } from '@/lyrics/model';
-import { adjustedLyricsPositionMs, useLyricsSettings } from '@/lyrics/settings';
+import { adjustedLyricsSeekTargetSec, adjustedLyricsPositionMs, useLyricsSettings } from '@/lyrics/settings';
 import { useLyrics } from '@/lyrics/useLyrics';
 import { getAudioOutputDelaySec, getLyricsPlayhead, usePlayer } from '@/state/player';
 import { FALLBACK_PALETTE, useAlbumPalette, type AlbumPalette } from './albumPalette';
 import { extraLinks, nextStar, type SkyPoint } from './celestialTrail';
 
-export type VerciLyricStyle = 'classic' | 'cinema' | 'code' | 'aurora' | 'chat' | 'celestial';
+export type VerciLyricStyle = 'classic' | 'cinema' | 'code' | 'chat' | 'dispatch' | 'celestial';
 
 interface ActiveSlice {
   index: number;
   prev: LyricLine | null;
   current: LyricLine | null;
   next: LyricLine | null;
-  upcoming: LyricLine | null;
   positionMs: number;
-  progress: number;
 }
 
 function sliceAt(lines: readonly LyricLine[], positionMs: number): ActiveSlice {
@@ -26,21 +29,10 @@ function sliceAt(lines: readonly LyricLine[], positionMs: number): ActiveSlice {
   const current = idx >= 0 && lines[idx]!.text.trim() ? lines[idx]! : null;
   const prev = idx > 0 ? lines[idx - 1]! : null;
   let next: LyricLine | null = null;
-  let upcoming: LyricLine | null = null;
   for (let i = idx + 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!line.text.trim()) continue;
-    if (!next) next = line;
-    else { upcoming = line; break; }
+    if (lines[i]!.text.trim()) { next = lines[i]!; break; }
   }
-
-  let progress = 0;
-  if (current) {
-    const end = next?.timeMs ?? Math.max(lyricEndMs(current), current.timeMs + 2800);
-    const span = Math.max(1, end - current.timeMs);
-    progress = Math.min(1, Math.max(0, (positionMs - current.timeMs) / span));
-  }
-  return { index: idx, prev, current, next, upcoming, positionMs, progress };
+  return { index: idx, prev, current, next, positionMs };
 }
 
 interface TrailNode extends SkyPoint {
@@ -435,7 +427,16 @@ export function VerciLyricsOverlay({
   const offsetMs = useLyricsSettings((s) => s.offsetMs);
   const seek = usePlayer((s) => s.seek);
   const trackKey = usePlayer((s) => s.nowPlaying?.videoId ?? '');
-  const lines = useMemo(() => (data?.synced ? data.lines : []), [data]);
+  const running = usePlayer(s => style === 'dispatch' && s.status === 'playing');
+  const minimal = useUi(s => s.motionMode === 'minimal');
+  const artist = usePlayer((s) => s.nowPlaying?.artist ?? '');
+  const cover = usePlayer((s) => s.nowPlaying?.artworkUrl ?? null);
+  const lines = useMemo(() => {
+    if (!data?.synced) return [];
+    return style === 'dispatch' ? dispatchCues(data.lines) : data.lines;
+  }, [data, style]);
+  const firstSungIdx = useMemo(() => lines.findIndex((l) => l.text.trim()), [lines]);
+  const firstLyricMs = firstSungIdx >= 0 ? lines[firstSungIdx]!.timeMs : 0;
   const [posMs, setPosMs] = useState(0);
   // Keep just the active line's derived word timings, shared by sampling and rendering.
   const wordsFor = useMemo(() => {
@@ -449,6 +450,21 @@ export function VerciLyricsOverlay({
       return words;
     };
   }, [lines]);
+
+  const typedEnd = useMemo(() => {
+    let previous: LyricLine | null = null;
+    let read = (_ms: number) => 0;
+    return (slice: ActiveSlice) => {
+      const l = slice.current;
+      if (!l) return 0;
+      if (l !== previous) {
+        previous = l;
+        read = typingTimeline(l.text.trim(), wordsFor(slice), l.timeMs,
+          slice.next?.timeMs ?? Math.max(lyricEndMs(l), l.timeMs + 2600));
+      }
+      return read(slice.positionMs);
+    };
+  }, [wordsFor]);
 
   useEffect(() => {
     if (!lines.length || paused || hidden) return;
@@ -465,15 +481,17 @@ export function VerciLyricsOverlay({
       if (style === 'chat') {
         key = String(s.index);
       } else if (style === 'code') {
-        const len = s.current?.text.trim().length ?? 0;
-        const chars = Math.max(1, Math.round(len * Math.min(1, s.progress * 1.35 + 0.08)));
-        key = `${s.index}:${chars}`;
+        key = `${s.index}:${typedEnd(s)}`;
+      } else if (style === 'dispatch' && firstSungIdx >= 0 && s.index < firstSungIdx && firstLyricMs >= 3000) {
+        const startMs = firstLyricMs <= 3400 ? 0 : firstLyricMs - 2600;
+        key = ms >= startMs ? 'intro:brand' : 'intro:wait';
       } else {
         const words = wordsFor(s);
         let wIdx = -1;
         for (let i = 0; i < words.length; i++) {
           if (ms >= words[i]!.startMs) wIdx = i;
         }
+        if (style === 'cinema' && wIdx === words.length - 1 && wIdx >= 0 && ms >= words[wIdx]!.endMs) wIdx++;
         key = `${s.index}:${wIdx}`;
       }
       if (key !== lastKey) {
@@ -482,11 +500,35 @@ export function VerciLyricsOverlay({
       }
     };
     sample();
-    const timer = window.setInterval(sample, 75);
+    const timer = window.setInterval(sample, style === 'dispatch' || style === 'code' ? 40 : 75);
     return () => window.clearInterval(timer);
-  }, [lines, offsetMs, paused, style, wordsFor, hidden]);
+  }, [lines, firstSungIdx, firstLyricMs, offsetMs, paused, style, wordsFor, typedEnd, hidden]);
 
   const slice = useMemo(() => sliceAt(lines, posMs), [lines, posMs]);
+  const brandIntro = useMemo(() => {
+    if (style !== 'dispatch' || isLoading || !data?.synced || firstSungIdx < 0 || firstLyricMs < 3000) return null;
+    const startMs = firstLyricMs <= 3400 ? 0 : firstLyricMs - 2600;
+    return { startMs, endMs: firstLyricMs };
+  }, [style, isLoading, data?.synced, firstSungIdx, firstLyricMs]);
+
+  if (style === 'dispatch' && (isLoading || !slice.current?.text.trim())) {
+    if (brandIntro && slice.index < firstSungIdx && posMs >= brandIntro.startMs) {
+      return (
+        <DispatchLyrics
+          key={trackKey}
+          lines={lines}
+          index={slice.index}
+          artist={artist}
+          cover={cover}
+          positionMs={posMs}
+          seek={seek}
+          brandIntro={brandIntro}
+          minimal={minimal}
+        />
+      );
+    }
+    return <DispatchIntro cover={cover} running={running && !hidden && !paused} minimal={minimal} />;
+  }
 
   if (isLoading) {
     return (
@@ -503,44 +545,50 @@ export function VerciLyricsOverlay({
     );
   }
 
+  if (style === 'dispatch') {
+    return (
+      <DispatchLyrics
+        key={trackKey}
+        lines={lines}
+        index={slice.index}
+        artist={artist}
+        cover={cover}
+        positionMs={posMs}
+        seek={seek}
+        brandIntro={brandIntro}
+        minimal={minimal}
+      />
+    );
+  }
   if (style === 'chat') {
     return <ChatLyrics key={trackKey} lines={lines} index={slice.index} seek={seek} />;
   }
   const currentText = slice.current?.text.trim() || '♪';
   const words = wordsFor(slice);
-  const maskClass = '[mask-image:linear-gradient(180deg,transparent_0%,#000_12%,#000_88%,transparent_100%)]';
+  const jump = (l: LyricLine) => seek(adjustedLyricsSeekTargetSec(l.timeMs, offsetMs));
 
   if (style === 'code') {
-    const chars = Math.max(1, Math.round(currentText.length * Math.min(1, slice.progress * 1.35 + 0.08)));
-    const typed = currentText.slice(0, chars);
-    return (
-      <div className={`flex h-full flex-col justify-center gap-5 px-2 font-mono select-none ${maskClass}`}>
-        {slice.prev?.text.trim() && (
-          <div className="truncate text-[13.5px] text-white/24 transition-opacity duration-300">
-            <span className="mr-2.5 text-white/18">{String(Math.max(1, slice.index)).padStart(2, '0')}</span>
-            {slice.prev.text}
-          </div>
-        )}
-        <div
-          key={slice.index}
-          className="animate-[verci-code-in_240ms_cubic-bezier(0.22,1,0.36,1)_both] text-[clamp(22px,2.8vw,34px)] leading-[1.36] font-semibold tracking-[-0.02em] text-white"
-        >
-          <span className="mr-3 text-[15px] font-normal text-white/36">›</span>
-          <span>{typed}</span>
-          <span className="ml-1 inline-block h-[1.02em] w-[2.5px] translate-y-[0.14em] animate-pulse rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.8)]" />
-        </div>
-        {slice.next && (
-          <button
-            type="button"
-            onClick={() => seek(Math.max(0, slice.next!.timeMs / 1000))}
-            className="cursor-pointer truncate text-left text-[14.5px] text-white/36 transition-colors duration-200 hover:text-white/68"
-          >
-            <span className="mr-2.5 text-white/20">//</span>
-            {slice.next.text}
-          </button>
-        )}
-      </div>
-    );
+    const end = minimal ? currentText.length : typedEnd(slice);
+    const row = (l: LyricLine | null, i: number, current = false) => {
+      if (!l?.text.trim()) return null;
+      const text = l.text.trim();
+      return (
+        <button type="button" key={i} className="code-row" aria-current={current || undefined}
+          aria-label={text} onClick={() => jump(l)}>
+          <small aria-hidden="true">{String(i + 1).padStart(2, '0')}</small>
+          <span dir="auto">{current ? <>
+            <b aria-hidden="true">&gt; </b>{text.slice(0, end)}<i aria-hidden="true" />
+            <em aria-hidden="true">{text.slice(end)}</em>
+          </> : <><b aria-hidden="true">// </b>{text}</>}</span>
+        </button>
+      );
+    };
+    return <div className="lyric-stage"><div className="code-reel">
+      {row(slice.prev, slice.index - 1)}
+      {slice.current ? row(slice.current, slice.index, true) :
+        <div className="code-row" aria-current="true"><small>...</small><span><b>&gt; </b><i /></span></div>}
+      {slice.next && row(slice.next, lines.indexOf(slice.next, slice.index + 1))}
+    </div></div>;
   }
 
   if (style === 'celestial') {
@@ -554,97 +602,25 @@ export function VerciLyricsOverlay({
       text={word?.text ?? ''} duration={duration} emphasis={duration >= 560 || index === words.length - 1} />;
   }
 
-  if (style === 'aurora') {
-    return (
-      <div className={`flex h-full flex-col justify-center gap-6 px-2 select-none ${maskClass}`}>
-        {slice.prev?.text.trim() && (
-          <div className="text-[clamp(16px,1.9vw,22px)] leading-snug font-medium text-white/24 transition-opacity duration-500">
-            {slice.prev.text}
-          </div>
-        )}
-        <div
-          key={slice.index}
-          className="animate-[verci-aurora-in_380ms_cubic-bezier(0.22,1,0.36,1)_both] text-[clamp(26px,3.6vw,44px)] leading-[1.2] font-bold tracking-[0.01em] text-white drop-shadow-[0_0_22px_rgba(255,255,255,0.28)]"
-        >
-          {words.length ? (
-            words.map((w, i) => {
-              const active = slice.positionMs >= w.startMs;
-              return (
-                <span
-                  key={`${w.startMs}-${i}`}
-                  className={`inline-block mr-[0.26em] transition-[opacity,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    active ? 'opacity-100 translate-y-[-1px]' : 'opacity-38 translate-y-0'
-                  }`}
-                >
-                  {w.text}
-                </span>
-              );
-            })
-          ) : (
-            currentText
-          )}
-        </div>
-        {slice.next && (
-          <button
-            type="button"
-            onClick={() => seek(Math.max(0, slice.next!.timeMs / 1000))}
-            className="cursor-pointer text-left text-[clamp(16px,2vw,24px)] leading-snug font-medium text-white/36 transition-[opacity,color] duration-300 hover:text-white/72"
-          >
-            {slice.next.text}
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  // Default: 'cinema'
+  const { prev, current, next } = slice;
   return (
-    <div className={`flex h-full flex-col justify-center gap-5 px-2 select-none ${maskClass}`}>
-      {slice.prev?.text.trim() && (
-        <button
-          type="button"
-          onClick={() => seek(Math.max(0, slice.prev!.timeMs / 1000))}
-          className="cursor-pointer text-left text-[clamp(15px,1.8vw,21px)] leading-snug font-medium text-white/24 transition-colors duration-300 hover:text-white/58"
-        >
-          {slice.prev.text}
+    <div className="lyric-stage">
+      <div className="cinema-reel">
+        {prev?.text.trim() ? <button className="cinema-context" type="button" dir="auto"
+          onClick={() => jump(prev)}>{prev.text}</button> : <div className="cinema-context" />}
+        <button type="button" key={slice.index} className="cinema-line" dir="auto"
+          data-long={currentText.length > 58 || undefined} disabled={!current}
+          aria-label={currentText} onClick={() => current && jump(current)}>
+          {words.length ? words.map((w, i) => {
+            const sung = posMs >= w.startMs;
+            const now = sung && posMs < (words[i + 1]?.startMs ?? w.endMs);
+            return <span key={i} data-sung={sung || undefined} data-now={now || undefined}
+              style={{ marginInlineEnd: i === words.length - 1 ? 0 : '.23em' }}>{w.text}</span>;
+          }) : currentText}
         </button>
-      )}
-      <div
-        key={slice.index}
-        className="animate-[verci-cinema-in_340ms_cubic-bezier(0.22,1,0.36,1)_both] text-[clamp(28px,4vw,48px)] leading-[1.16] font-extrabold tracking-[-0.03em] text-white"
-      >
-        {words.length ? (
-          words.map((w, i) => {
-            const sung = slice.positionMs >= w.startMs;
-            return (
-              <span
-                key={`${w.startMs}-${i}`}
-                className={`inline-block mr-[0.24em] transition-opacity duration-200 ${
-                  sung ? 'opacity-100' : 'opacity-36'
-                }`}
-              >
-                {w.text}
-              </span>
-            );
-          })
-        ) : (
-          currentText
-        )}
+        {next ? <button className="cinema-context" type="button" dir="auto"
+          onClick={() => jump(next)}>{next.text}</button> : <div className="cinema-context" />}
       </div>
-      {slice.next && (
-        <button
-          type="button"
-          onClick={() => seek(Math.max(0, slice.next!.timeMs / 1000))}
-          className="cursor-pointer text-left text-[clamp(18px,2.2vw,26px)] leading-snug font-semibold text-white/38 transition-colors duration-250 hover:text-white/75"
-        >
-          {slice.next.text}
-        </button>
-      )}
-      {slice.upcoming && (
-        <div className="text-[clamp(14px,1.6vw,18px)] leading-snug font-medium text-white/18">
-          {slice.upcoming.text}
-        </div>
-      )}
     </div>
   );
 }

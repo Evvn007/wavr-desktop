@@ -249,13 +249,15 @@ function getPillClipPath(): string {
 }
 
 function coverIris() {
-  const r = document.querySelector('[data-pill-artwork]')?.getBoundingClientRect();
+  const r = Array.from(document.querySelectorAll('[data-pill-artwork], [data-player-pill]'))
+    .sort((a,b) => Number(b.hasAttribute('data-pill-artwork')) - Number(a.hasAttribute('data-pill-artwork')))
+    .map(el => el.getBoundingClientRect()).find(rect => rect.width && rect.height);
   if (!r?.width || !r.height) return null;
   const x = r.left + r.width / 2;
   const y = r.top + r.height / 2;
   const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
   const circle = (size: number) => `circle(${Math.ceil(size)}px at ${x}px ${y}px)`;
-  return { start: circle(r.width / 2), end: circle(radius) };
+  return { start: circle(Math.min(r.width, r.height) / 2), end: circle(radius) };
 }
 
 const OPEN_CLIP = 'inset(0px 0px 0px 0px round 0px)';
@@ -442,9 +444,42 @@ export function FullScreenPlayer() {
   const [rimGlow, setRimGlow] = useState(() => localStorage.getItem('wavr:exp-rim-glow') !== '0');
   const [glowSettings, setGlowSettings] = useState<GlowSettings>(() => loadGlowSettings());
   const [glowMenuOpen, setGlowMenuOpen] = useState(false);
+  const [glowMenuPos, setGlowMenuPos] = useState<{ top: number; left: number }>({ top: 56, left: 260 });
+  const glowBtnRef = useRef<HTMLButtonElement>(null);
+  const glowPopoverRef = useRef<HTMLDivElement>(null);
+  const toggleGlowMenu = () => {
+    setGlowMenuOpen((prev) => {
+      if (!prev && glowBtnRef.current) {
+        const r = glowBtnRef.current.getBoundingClientRect();
+        const width = 248;
+        const left = Math.max(12, Math.min(window.innerWidth - width - 12, r.left - 48));
+        setGlowMenuPos({ top: Math.round(r.bottom + 8), left: Math.round(left) });
+      }
+      return !prev;
+    });
+  };
+  useEffect(() => {
+    if (!glowMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (glowPopoverRef.current?.contains(target) || glowBtnRef.current?.contains(target)) return;
+      setGlowMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGlowMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [glowMenuOpen]);
   const [lyricStyle, setLyricStyle] = useState<VerciLyricStyle>(() => {
     const raw = localStorage.getItem('wavr:exp-lyric-style');
-    return raw === 'cinema' || raw === 'code' || raw === 'aurora' || raw === 'chat' || raw === 'celestial' ? raw : 'classic';
+    if (raw === 'aurora') return 'cinema';
+    return raw === 'cinema' || raw === 'code' || raw === 'chat' || raw === 'dispatch' || raw === 'celestial' ? raw : 'classic';
   });
   const pickLyricStyle = (next: VerciLyricStyle) => {
     setLyricStyle(next);
@@ -868,6 +903,7 @@ export function FullScreenPlayer() {
   const { videoId, title, artist } = nowPlaying;
   const album = track?.album ?? null;
   // Phone layout: video on top, lyrics below it (never a side panel over it).
+  const dispatch = showLyrics && lyricStyle === 'dispatch' && !video;
   const videoLyricsOpen = video && showLyrics;
   const column = showLyrics || showQueue;
   const theater = video && !showQueue && !showLyrics;
@@ -923,13 +959,25 @@ export function FullScreenPlayer() {
         style={{ WebkitAppRegion: 'drag' } as CSSProperties}
         onDoubleClick={() => desktop?.windowControls?.maximize()}
       />
-      <MeshBackdrop
+      {dispatch ? (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden bg-[#060609]">
+          {nowPlaying.artworkUrl && (
+            <img
+              alt=""
+              src={highestArtwork(nowPlaying.artworkUrl)}
+              referrerPolicy="no-referrer"
+              className="size-full scale-115 object-cover opacity-30 blur-[48px] saturate-120 transition-opacity duration-700"
+            />
+          )}
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(6,6,10,0.46),rgba(4,4,8,0.88))]" />
+        </div>
+      ) : <MeshBackdrop
         artworkUrl={nowPlaying.artworkUrl}
         playing={playing && !theater && !(showLyrics && lyricStyle === 'celestial')}
         active={settled && !theater && !(showLyrics && lyricStyle === 'celestial')}
         paused={isClosing || (showLyrics && lyricStyle === 'celestial')}
         variant={fullScreenTheme}
-      />
+      />}
       {showLyrics && lyricStyle === 'celestial' && !video && nowPlaying.artworkUrl && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
           <img
@@ -974,7 +1022,7 @@ export function FullScreenPlayer() {
       {/* Experimental Verci/Novastarr lyric style & Lumn rim glow switcher (minimal, no card shape) */}
       <div
         data-fs-corner
-        className={`absolute top-[22px] left-16 z-20 flex items-center gap-3.5 transition-opacity duration-300 max-sm:max-w-[calc(100vw-9rem)] max-sm:overflow-x-auto ${hidden}`}
+        className={`absolute top-[22px] left-16 z-20 flex items-center gap-3.5 transition-opacity duration-300 max-w-[calc(100vw-10rem)] overflow-x-auto [scrollbar-width:none] [&>button]:shrink-0 max-sm:[&>button]:min-h-11 ${hidden}`}
         role="group"
         aria-label="Visual style"
       >
@@ -982,8 +1030,8 @@ export function FullScreenPlayer() {
           ['classic', 'Classic'],
           ['cinema', 'Cinema'],
           ['code', 'Code'],
-          ['aurora', 'Aurora'],
           ['chat', 'Chat'],
+          ['dispatch', 'Dispatch'],
           ['celestial', 'Celestial'],
         ] as const).map(([id, label]) => (
           <button
@@ -1027,8 +1075,9 @@ export function FullScreenPlayer() {
             )}
           </button>
           <button
+            ref={glowBtnRef}
             type="button"
-            onClick={() => setGlowMenuOpen((v) => !v)}
+            onClick={toggleGlowMenu}
             aria-expanded={glowMenuOpen}
             aria-label="Glow settings"
             title="Glow settings"
@@ -1038,13 +1087,19 @@ export function FullScreenPlayer() {
           >
             <SlidersHorizontal size={12} />
           </button>
-          {glowMenuOpen && (
-            <div className="absolute top-full left-0 z-30">
-              <GlowSettingsPopover settings={glowSettings} onChange={setGlowSettings} />
-            </div>
-          )}
         </div>
       </div>
+      {glowMenuOpen && (
+        <div
+          ref={glowPopoverRef}
+          data-fs-corner
+          data-suggestions=""
+          className="fixed z-40"
+          style={{ top: `${glowMenuPos.top}px`, left: `${glowMenuPos.left}px` }}
+        >
+          <GlowSettingsPopover settings={glowSettings} onChange={setGlowSettings} />
+        </div>
+      )}
       {/* The music video's quality, just inside the full-screen button. */}
       {video && (
         <div
@@ -1076,7 +1131,7 @@ export function FullScreenPlayer() {
       {/* In Celestial mode with lyrics open, keep the artwork centered cleanly while the constellation spreads across the entire screen. */}
       <div
         className={
-          showLyrics && lyricStyle === 'celestial'
+          dispatch ? 'relative mx-auto flex h-full w-[min(92vw,540px)] flex-col pt-16 pb-14' : showLyrics && lyricStyle === 'celestial'
             ? 'relative flex h-full w-full items-center justify-center px-6 py-16'
             : theater
               ? `absolute inset-x-0 bottom-0 flex justify-center bg-[linear-gradient(to_top,rgb(0_0_0/0.72),rgb(0_0_0/0.35)_55%,transparent)] px-6 pt-32 pb-16 transition-[opacity,padding] duration-300 ease-panel${hidden}`
@@ -1097,7 +1152,7 @@ export function FullScreenPlayer() {
         <section
           ref={playerColRef}
           className={
-            showLyrics && lyricStyle === 'celestial'
+            dispatch ? 'order-last mx-auto w-full max-w-[400px]' : showLyrics && lyricStyle === 'celestial'
               ? 'group/celestial-cover relative z-1 flex w-[min(360px,78vw)] min-w-0 flex-col opacity-0 transition-opacity duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] hover:opacity-100 focus-within:opacity-100'
               : theater
                 ? 'flex w-[min(720px,100%)] min-w-0 flex-col'
@@ -1115,6 +1170,7 @@ export function FullScreenPlayer() {
           )}
           <div
             ref={artSlotRef}
+            hidden={dispatch}
             className={`${showLyrics && lyricStyle === 'celestial' ? 'w-full' : videoLyricsOpen ? 'mx-auto w-[min(100%,calc((100dvh-430px)*1.7778))]' : wideArt ? (column ? 'w-[min(43vw,var(--artw))]' : 'w-(--artw)') : 'w-(--art)'}${column && !video ? ' max-md:hidden' : ''}${theater ? ' hidden' : ''}`}
           >
             <div ref={artFlyRef} className="origin-center">
@@ -1179,6 +1235,15 @@ export function FullScreenPlayer() {
                         onLoad={(e) => e.currentTarget.setAttribute('data-loaded', '')}
                       />
                     )}
+                    <div key={nowPlaying.artworkUrl} data-cover-iris={!!previousArtwork || undefined}
+                      className="absolute inset-0 rounded-[inherit]"
+                      onLoadCapture={(e) => { e.currentTarget.dataset.ready = ''; }}
+                      ref={(el) => {
+                        if (el && !el.hasAttribute('data-ready') &&
+                          Array.from(el.querySelectorAll('img')).some(img => img.complete && img.naturalWidth)) {
+                          el.dataset.ready = '';
+                        }
+                      }}>
                     {/* Cached 34px thumbnail as base layer until the 600px cover decodes.
                         Keyed and faded in, so it blends over the previous cover
                         instead of cutting to the new song's colours at once. */}
@@ -1211,7 +1276,6 @@ export function FullScreenPlayer() {
                         }
                       }}
                       style={artTransition ? { transitionDuration: `${ART_TRANSITION_MS}ms` } : undefined}
-                      data-blend={!!previousArtwork || undefined}
                       className={`${artworkLayer} data-loaded:opacity-100${artTransition ? '' : ' transition-none'}`}
                       src={highestArtwork(nowPlaying.artworkUrl)}
                       alt=""
@@ -1224,6 +1288,7 @@ export function FullScreenPlayer() {
                         else img.setAttribute('data-loaded', '');
                       }}
                     />
+                    </div>
                   </>
                 )}
                 {blurReady && !isClosing && !video && (
@@ -1309,7 +1374,7 @@ export function FullScreenPlayer() {
           <section
             data-fs-column
             className={
-              lyricStyle === 'celestial'
+              dispatch ? 'relative z-10 flex min-h-0 flex-1 items-center justify-center' : lyricStyle === 'celestial'
                 ? 'pointer-events-none fixed inset-0 z-10'
                 : `relative z-10 flex min-h-0 self-stretch [contain:layout_style] ${
                     video ? 'w-full justify-center' : 'md:pl-6'
@@ -1317,7 +1382,7 @@ export function FullScreenPlayer() {
             }
             aria-label="Lyrics"
           >
-            {lyricStyle !== 'celestial' && lyricsDragHandle}
+            {!dispatch && lyricStyle !== 'celestial' && lyricsDragHandle}
             {/* Mount unblurred lyrics right after the expand finishes, then enable line blur. */}
             {settled &&
               (lyricStyle === 'classic' ? (
