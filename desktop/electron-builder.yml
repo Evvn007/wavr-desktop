@@ -46,8 +46,10 @@ asar: true
 # afterPack signs, then electron-builder edits wavr.exe icon/metadata
 # (signAndEditExecutable) which changes the exe hash and invalidates the
 # VMP signature (Spotify licence HTTP 403). afterSign re-signs the final
-# exe; win.sign below is a no-op custom signer so the signing phase (and
-# therefore afterSign) runs even though installers stay unsigned.
+# exe; win.signtoolOptions.sign below is a no-op custom signer so the
+# signing phase (and therefore afterSign) runs even though installers
+# stay unsigned. electron-builder 26 rejects win.sign /
+# win.publisherName; both live under win.signtoolOptions in v26.
 afterPack: scripts/evs-sign.cjs
 afterSign: scripts/evs-sign.cjs
 asarUnpack:
@@ -65,8 +67,11 @@ win:
   # No-op custom signer (scripts/win-sign-noop.cjs): keeps the build
   # unsigned, but makes electron-builder run its signing phase so the
   # afterSign EVS re-sign above fires after the exe edit.
-  sign: scripts/win-sign-noop.cjs
-  publisherName: flamex111
+  # electron-builder 26: custom signer + publisherName go under
+  # signtoolOptions (win.sign / win.publisherName are rejected in v26).
+  signtoolOptions:
+    sign: scripts/win-sign-noop.cjs
+    publisherName: flamex111
   verifyUpdateCodeSignature: false
   target:
     - target: msi
