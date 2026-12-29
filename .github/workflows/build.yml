@@ -72,6 +72,9 @@ jobs:
       - name: Install icon tooling
         run: python -m pip install --disable-pip-version-check pillow
 
+      - name: Install castlabs EVS (production Widevine/VMP signing)
+        run: python -m pip install --disable-pip-version-check castlabs-evs
+
       - name: Generate icons from Krishna's exact logo
         run: python scripts/make-icon.py
 
@@ -90,6 +93,8 @@ jobs:
           # the VITE_PARTY_SERVER_URL repository secret is set.
           VITE_PARTY_SERVER_URL: ${{ secrets.VITE_PARTY_SERVER_URL || 'https://wavr-party.onrender.com' }}
           WAVR_ADDON_AUTH_URL: ${{ secrets.WAVR_ADDON_AUTH_URL }}
+          EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+          EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           set -euo pipefail
