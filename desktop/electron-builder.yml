@@ -42,6 +42,9 @@ protocols:
     schemes:
       - wavr-auth
 asar: true
+# Production Widevine/VMP signing via castlabs EVS (scripts/evs-sign.cjs);
+# skips with a warning until EVS_ACCOUNT_NAME/EVS_PASSWD secrets exist.
+afterPack: scripts/evs-sign.cjs
 asarUnpack:
   - out/*.node
 npmRebuild: false
