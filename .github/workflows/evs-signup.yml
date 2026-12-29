@@ -1,0 +1,116 @@
+# One-time castlabs EVS account signup for production VMP signing.
+#
+# Why: the castlabs Electron fork ships development-VMP-signed and
+# Spotify's licence server refuses it (HTTP 403), so the hidden mirror
+# never lands a count. Production signing (desktop/scripts/evs-sign.cjs,
+# wired in build.yml) needs a free EVS account. This workflow creates
+# that account from the repo secrets, so the password is never typed in
+# chat or committed:
+#
+#   Settings -> Secrets and variables -> Actions
+#     EVS_ACCOUNT_NAME  account name to create (e.g. flamex111)
+#     EVS_PASSWD        password chosen by the repo owner
+#
+# Run order (Actions tab -> "EVS account signup (one-time)" -> Run):
+#   1. action=signup   creates the account, castlabs emails a
+#                      confirmation code to the email input below.
+#   2. action=confirm  with that code. Prefer putting the code in a
+#                      EVS_CONFIRM_CODE secret; the confirmation_code
+#                      input also works but inputs are visible on this
+#                      public repo's run page (the code is single-use).
+#   3. action=resend   only if the code email never arrives.
+#
+# After confirm succeeds, the normal Windows build signs production
+# automatically via the same EVS_ACCOUNT_NAME / EVS_PASSWD secrets.
+# This workflow can then be deleted; it is not part of any build.
+name: EVS account signup (one-time)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "signup first, then confirm with the emailed code"
+        type: choice
+        options:
+          - signup
+          - confirm
+          - resend
+        default: signup
+      email:
+        description: "Email for the EVS account (confirmation code goes here)"
+        type: string
+        default: tharishaxkrishna@gmail.com
+      confirmation_code:
+        description: "Confirm only: code from email (or use EVS_CONFIRM_CODE secret)"
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  evs-account:
+    runs-on: ubuntu-latest
+    env:
+      EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+      EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
+      EVS_CONFIRM_CODE: ${{ secrets.EVS_CONFIRM_CODE }}
+      INPUT_ACTION: ${{ inputs.action }}
+      INPUT_EMAIL: ${{ inputs.email }}
+      INPUT_CODE: ${{ inputs.confirmation_code }}
+    steps:
+      - name: Check EVS secrets are set
+        run: |
+          missing=""
+          [ -z "$EVS_ACCOUNT_NAME" ] && missing="$missing EVS_ACCOUNT_NAME"
+          [ -z "$EVS_PASSWD" ] && missing="$missing EVS_PASSWD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repo secret(s):$missing — add them under Settings -> Secrets and variables -> Actions, then run again."
+            exit 1
+          fi
+          echo "EVS secrets present (values not shown)."
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install castlabs EVS
+        run: python -m pip install castlabs-evs
+
+      - name: Run EVS account action
+        run: |
+          case "$INPUT_ACTION" in
+            signup)
+              python -m castlabs_evs.account --no-ask signup \
+                -A "$EVS_ACCOUNT_NAME" \
+                -P "$EVS_PASSWD" \
+                -E "$INPUT_EMAIL" \
+                -F Krishna \
+                -L Vijay \
+                -O Wavr \
+                -N
+              echo "Signup submitted. Check $INPUT_EMAIL for the confirmation code, then run this workflow again with action=confirm."
+              ;;
+            confirm)
+              code="${EVS_CONFIRM_CODE:-$INPUT_CODE}"
+              if [ -z "$code" ]; then
+                echo "::error::No confirmation code: set the EVS_CONFIRM_CODE secret or pass the confirmation_code input."
+                exit 1
+              fi
+              python -m castlabs_evs.account --no-ask confirm-signup \
+                -A "$EVS_ACCOUNT_NAME" \
+                -P "$EVS_PASSWD" \
+                -C "$code"
+              echo "EVS account confirmed. Re-run the Windows build; it will production-sign with the same secrets."
+              ;;
+            resend)
+              python -m castlabs_evs.account --no-ask resend \
+                -A "$EVS_ACCOUNT_NAME" \
+                -P "$EVS_PASSWD" \
+                -N
+              echo "Confirmation code re-sent to the account email."
+              ;;
+            *)
+              echo "::error::Unknown action: $INPUT_ACTION"
+              exit 1
+              ;;
+          esac
